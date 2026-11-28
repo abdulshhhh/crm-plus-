@@ -12,6 +12,13 @@ import {
   DEMO_DEAL_NAME,
   DEMO_PRODUCT_CODE,
   DEMO_SEED_MARKER,
+  DUAL_INVOICE_ACCOUNT_NAME,
+  DUAL_INVOICE_CONTACT_EMAIL,
+  DUAL_INVOICE_DEAL_AMOUNT,
+  DUAL_INVOICE_DEAL_CLOSING_DATE,
+  DUAL_INVOICE_DEAL_GO_LIVE_DATE,
+  DUAL_INVOICE_DEAL_NAME,
+  DUAL_INVOICE_DEMO_SEED_MARKER,
 } from '../backend/src/modules/demo/demoSeeder';
 import { parseSeedCliArgs } from '../backend/src/scripts/seedDemoCrm';
 
@@ -434,6 +441,226 @@ describe('Idempotent Demo CRM Data Seeder (mocked HTTP)', () => {
     expect(parseSeedCliArgs([], { npm_config_execute: 'true' })).toEqual({ execute: true });
     expect(parseSeedCliArgs(['--dry-run'], { npm_config_execute: 'true' })).toEqual({
       execute: false,
+    });
+    expect(parseSeedCliArgs(['--dual-invoice-demo'], {})).toEqual({
+      execute: false,
+      dualInvoiceDemo: true,
+    });
+    expect(parseSeedCliArgs(['--dual-invoice-demo', '--execute'], {})).toEqual({
+      execute: true,
+      dualInvoiceDemo: true,
+    });
+    expect(
+      parseSeedCliArgs(['--dual-invoice-demo', '--dry-run'], { npm_config_execute: 'true' })
+    ).toEqual({
+      execute: false,
+      dualInvoiceDemo: true,
+    });
+  });
+
+  it('seeds a single idempotent dual-invoice fake deal with past go-live 2026-11-01 reusing COMPLY-DEMO-ERP-001 without touching original deal', async () => {
+    const accounts: Array<Record<string, unknown>> = [];
+    const contacts: Array<Record<string, unknown>> = [];
+    const products: Array<Record<string, unknown>> = [
+      {
+        id: '8626000000264006',
+        Product_Name: 'ERP Implementation Services',
+        Product_Code: DEMO_PRODUCT_CODE,
+        Unit_Price: 120000,
+      },
+    ];
+    const deals: Array<Record<string, unknown>> = [
+      {
+        id: '8626000000268001',
+        Deal_Name: DEMO_DEAL_NAME,
+        Stage: 'Closed Won',
+        Amount: 120000,
+      },
+    ];
+    const dealProducts = new Map<string, string[]>();
+    const postPayloads: Array<{ module: string; data: Record<string, unknown> }> = [];
+    let relatedProductWrites = 0;
+
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+      const parsed = new URL(url);
+
+      if (method === 'GET' && parsed.pathname === '/crm/v7/settings/fields') {
+        const mod = parsed.searchParams.get('module') ?? 'Deals';
+        return makeMetadataResponse(mod);
+      }
+
+      if (method === 'GET' && parsed.pathname.endsWith('/search')) {
+        const criteria = parsed.searchParams.get('criteria') ?? '';
+        expect(criteria).not.toContain(DEMO_DEAL_NAME);
+        expect(criteria).not.toContain(DEMO_ACCOUNT_NAME);
+
+        if (parsed.pathname.includes('/Accounts/')) {
+          return new Response(
+            JSON.stringify({
+              data: accounts.filter((a) => criteria.includes(String(a.Account_Name))),
+            }),
+            { status: 200 }
+          );
+        }
+        if (parsed.pathname.includes('/Contacts/')) {
+          return new Response(
+            JSON.stringify({
+              data: contacts.filter((c) => criteria.includes(String(c.Email))),
+            }),
+            { status: 200 }
+          );
+        }
+        if (parsed.pathname.includes('/Products/')) {
+          return new Response(
+            JSON.stringify({
+              data: products.filter((p) => criteria.includes(String(p.Product_Code))),
+            }),
+            { status: 200 }
+          );
+        }
+        if (parsed.pathname.includes('/Deals/')) {
+          return new Response(
+            JSON.stringify({
+              data: deals.filter((d) => criteria.includes(String(d.Deal_Name))),
+            }),
+            { status: 200 }
+          );
+        }
+      }
+
+      if (method === 'POST') {
+        const body = JSON.parse(String(init?.body)) as { data: Array<Record<string, unknown>> };
+        const rec = body.data[0]!;
+        if (parsed.pathname.endsWith('/Accounts')) {
+          postPayloads.push({ module: 'Accounts', data: rec });
+          const created = { id: 'acc_dual_1', ...rec };
+          accounts.push(created);
+          return new Response(
+            JSON.stringify({
+              data: [{ code: 'SUCCESS', status: 'success', details: { id: 'acc_dual_1' } }],
+            }),
+            { status: 201 }
+          );
+        }
+        if (parsed.pathname.endsWith('/Contacts')) {
+          postPayloads.push({ module: 'Contacts', data: rec });
+          const created = { id: 'con_dual_1', ...rec };
+          contacts.push(created);
+          return new Response(
+            JSON.stringify({
+              data: [{ code: 'SUCCESS', status: 'success', details: { id: 'con_dual_1' } }],
+            }),
+            { status: 201 }
+          );
+        }
+        if (parsed.pathname.endsWith('/Deals')) {
+          postPayloads.push({ module: 'Deals', data: rec });
+          const created = { id: 'deal_dual_1', ...rec };
+          deals.push(created);
+          return new Response(
+            JSON.stringify({
+              data: [{ code: 'SUCCESS', status: 'success', details: { id: 'deal_dual_1' } }],
+            }),
+            { status: 201 }
+          );
+        }
+      }
+
+      if (method === 'GET' && /\/Deals\/[^/]+\/Products$/.test(parsed.pathname)) {
+        const dealId = parsed.pathname.split('/')[4]!;
+        expect(dealId).not.toBe('8626000000268001');
+        const ids = dealProducts.get(dealId) ?? [];
+        return new Response(
+          JSON.stringify({
+            data: ids.map((id) => ({ id, Product_Name: 'ERP Implementation Services' })),
+          }),
+          { status: 200 }
+        );
+      }
+
+      if (method === 'PUT' && /\/Deals\/[^/]+\/Products$/.test(parsed.pathname)) {
+        const dealId = parsed.pathname.split('/')[4]!;
+        expect(dealId).toBe('deal_dual_1');
+        relatedProductWrites += 1;
+        dealProducts.set(dealId, ['8626000000264006']);
+        return new Response(
+          JSON.stringify({ data: [{ code: 'SUCCESS', status: 'success' }] }),
+          { status: 200 }
+        );
+      }
+
+      throw new Error(`Unexpected call: ${method} ${url}`);
+    });
+
+    const seeder = createDemoSeeder(
+      createCrmClient({
+        tokenProvider: makeTokenProvider(),
+        fetchImpl: fetchMock,
+        apiLogWriter: { async write() {} },
+      })
+    );
+
+    const dry = await seeder.seedDemoRecords({
+      dualInvoiceDemo: true,
+      execute: false,
+      correlationId: 'corr-dual-dry',
+    });
+    expect(dry.mode).toBe('DRY_RUN');
+    expect(dry.marker).toBe(DUAL_INVOICE_DEMO_SEED_MARKER);
+    expect(dry.records).toEqual({
+      accountId: null,
+      contactId: null,
+      productId: '8626000000264006',
+      dealId: null,
+      productAssociated: false,
+    });
+    expect(postPayloads).toHaveLength(0);
+    expect(relatedProductWrites).toBe(0);
+
+    const exec1 = await seeder.seedDemoRecords({
+      dualInvoiceDemo: true,
+      execute: true,
+      correlationId: 'corr-dual-exec-1',
+    });
+    expect(exec1.mode).toBe('EXECUTED');
+    expect(exec1.records).toEqual({
+      accountId: 'acc_dual_1',
+      contactId: 'con_dual_1',
+      productId: '8626000000264006',
+      dealId: 'deal_dual_1',
+      productAssociated: true,
+    });
+    expect(postPayloads).toHaveLength(3);
+    expect(postPayloads[0]?.data).toMatchObject({ Account_Name: DUAL_INVOICE_ACCOUNT_NAME });
+    expect(postPayloads[1]?.data).toMatchObject({ Email: DUAL_INVOICE_CONTACT_EMAIL });
+    expect(postPayloads[2]?.data).toMatchObject({
+      Deal_Name: DUAL_INVOICE_DEAL_NAME,
+      Stage: 'Closed Won',
+      Amount: DUAL_INVOICE_DEAL_AMOUNT,
+      Closing_Date: DUAL_INVOICE_DEAL_CLOSING_DATE,
+      Go_live_date: DUAL_INVOICE_DEAL_GO_LIVE_DATE,
+    });
+    expect(relatedProductWrites).toBe(1);
+
+    const exec2 = await seeder.seedDemoRecords({
+      dualInvoiceDemo: true,
+      execute: true,
+      correlationId: 'corr-dual-exec-2',
+    });
+    expect(exec2.operations.map((op) => op.action)).toEqual([
+      'REUSE_EXISTING',
+      'REUSE_EXISTING',
+      'REUSE_EXISTING',
+      'REUSE_EXISTING',
+      'ALREADY_ASSOCIATED',
+    ]);
+    expect(postPayloads).toHaveLength(3);
+    expect(relatedProductWrites).toBe(1);
+    expect(deals.find((d) => d.id === '8626000000268001')).toMatchObject({
+      Deal_Name: DEMO_DEAL_NAME,
+      Amount: 120000,
     });
   });
 });

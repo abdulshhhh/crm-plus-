@@ -1238,5 +1238,25 @@ describe('Zoho Books Customer Synchronization', () => {
       dryRun: true,
     });
     expect(parseCustomerSyncCliArgs(['--execute'], {})).toEqual({ dryRun: false });
+    expect(
+      parseCustomerSyncCliArgs(
+        ['--account-id=acc_dual_1', '--contact-id=con_dual_1', '--execute'],
+        {}
+      )
+    ).toEqual({
+      dryRun: false,
+      accountId: 'acc_dual_1',
+      contactId: 'con_dual_1',
+    });
+    expect(parseCustomerSyncCliArgs(['--account-id', 'acc_dual_1'], {})).toEqual({
+      dryRun: true,
+      accountId: 'acc_dual_1',
+    });
+    expect(() => parseCustomerSyncCliArgs(['--contact-id=con_dual_1'], {})).toThrow(
+      '--contact-id requires --account-id'
+    );
+    expect(() => parseCustomerSyncCliArgs(['--account-id='], {})).toThrow(
+      '--account-id requires a non-empty value'
+    );
   });
 });

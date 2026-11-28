@@ -7,6 +7,7 @@ import {
 } from '../crm/crmClient';
 
 export const DEMO_SEED_MARKER = 'COMPLYANCE_DEMO_SEED_V1';
+export const DUAL_INVOICE_DEMO_SEED_MARKER = 'COMPLYANCE_DUAL_INVOICE_DEMO_V1';
 
 export const DEMO_ACCOUNT_NAME = 'Complyance Demo Technologies';
 export const DEMO_CONTACT_FIRST_NAME = 'Alex';
@@ -19,6 +20,16 @@ export const DEMO_DEAL_NAME = 'Complyance ERP Implementation — Demo';
 export const DEMO_DEAL_AMOUNT = 120000;
 export const DEMO_DEAL_CLOSING_DATE = '2026-11-28';
 export const DEMO_DEAL_GO_LIVE_DATE = '2026-12-15T09:00:00+04:00';
+
+export const DUAL_INVOICE_ACCOUNT_NAME = 'Complyance Dual-Invoice Sandbox LLC';
+export const DUAL_INVOICE_CONTACT_FIRST_NAME = 'Jordan';
+export const DUAL_INVOICE_CONTACT_LAST_NAME = 'Taylor';
+export const DUAL_INVOICE_CONTACT_EMAIL = 'jordan.taylor.dual@complyance-demo.invalid';
+export const DUAL_INVOICE_CONTACT_PHONE = '+971-50-000-0299';
+export const DUAL_INVOICE_DEAL_NAME = 'Complyance Dual-Invoice Demo — Historical Go-Live';
+export const DUAL_INVOICE_DEAL_AMOUNT = 120000;
+export const DUAL_INVOICE_DEAL_CLOSING_DATE = '2026-10-15';
+export const DUAL_INVOICE_DEAL_GO_LIVE_DATE = '2026-11-01T09:00:00+04:00';
 
 export type SeedOperationAction = 'CREATE' | 'REUSE_EXISTING' | 'ASSOCIATE' | 'ALREADY_ASSOCIATED';
 
@@ -63,10 +74,11 @@ export type DemoSeederCrmClient = Pick<
 function hasMarkerOrExactName(
   record: CrmRecord,
   expectedField: string,
-  expectedValue: string
+  expectedValue: string,
+  marker: string = DEMO_SEED_MARKER
 ): boolean {
   const description = typeof record.Description === 'string' ? record.Description : '';
-  if (description.includes(DEMO_SEED_MARKER)) {
+  if (description.includes(marker)) {
     return true;
   }
   return record[expectedField] === expectedValue;
@@ -154,9 +166,38 @@ export function createDemoSeeder(crm: DemoSeederCrmClient = createCrmClient()) {
   return {
     async seedDemoRecords(options: {
       execute?: boolean;
+      dualInvoiceDemo?: boolean;
       correlationId?: string;
     } = {}): Promise<DemoSeedReport> {
       const execute = Boolean(options.execute);
+      const dualInvoiceDemo = Boolean(options.dualInvoiceDemo);
+      const profile = dualInvoiceDemo
+        ? {
+            marker: DUAL_INVOICE_DEMO_SEED_MARKER,
+            accountName: DUAL_INVOICE_ACCOUNT_NAME,
+            contactFirstName: DUAL_INVOICE_CONTACT_FIRST_NAME,
+            contactLastName: DUAL_INVOICE_CONTACT_LAST_NAME,
+            contactEmail: DUAL_INVOICE_CONTACT_EMAIL,
+            contactPhone: DUAL_INVOICE_CONTACT_PHONE,
+            dealName: DUAL_INVOICE_DEAL_NAME,
+            dealAmount: DUAL_INVOICE_DEAL_AMOUNT,
+            closingDate: DUAL_INVOICE_DEAL_CLOSING_DATE,
+            goLiveDate: DUAL_INVOICE_DEAL_GO_LIVE_DATE,
+            dealDescription: `Fake dual-invoice demo deal with historical Go-live date [${DUAL_INVOICE_DEMO_SEED_MARKER}]`,
+          }
+        : {
+            marker: DEMO_SEED_MARKER,
+            accountName: DEMO_ACCOUNT_NAME,
+            contactFirstName: DEMO_CONTACT_FIRST_NAME,
+            contactLastName: DEMO_CONTACT_LAST_NAME,
+            contactEmail: DEMO_CONTACT_EMAIL,
+            contactPhone: DEMO_CONTACT_PHONE,
+            dealName: DEMO_DEAL_NAME,
+            dealAmount: DEMO_DEAL_AMOUNT,
+            closingDate: DEMO_DEAL_CLOSING_DATE,
+            goLiveDate: DEMO_DEAL_GO_LIVE_DATE,
+            dealDescription: `Fictional demo deal for AED 120,000 + 5% VAT scenario [${DEMO_SEED_MARKER}]`,
+          };
       const correlationId = options.correlationId ?? crypto.randomUUID();
       const modules: CrmModuleName[] = ['Accounts', 'Contacts', 'Products', 'Deals'];
 
@@ -178,25 +219,25 @@ export function createDemoSeeder(crm: DemoSeederCrmClient = createCrmClient()) {
       const operations: PlannedSeedOperation[] = [];
 
       // 1. Account lookup / create
-      const accountCriteria = `(Account_Name:equals:${DEMO_ACCOUNT_NAME})`;
+      const accountCriteria = `(Account_Name:equals:${profile.accountName})`;
       const existingAccounts = await crm.searchModuleRecords('Accounts', accountCriteria, {
         correlationId,
       });
       const matchedAccount = existingAccounts.data.records.find((r) =>
-        hasMarkerOrExactName(r, 'Account_Name', DEMO_ACCOUNT_NAME)
+        hasMarkerOrExactName(r, 'Account_Name', profile.accountName, profile.marker)
       );
 
       const accountMetaNames = new Set(metadataByModule.Accounts.map((f) => f.apiName));
       const accountPayload = filterPayloadToValidMetadataFields(
         'Accounts',
         {
-          Account_Name: DEMO_ACCOUNT_NAME,
+          Account_Name: profile.accountName,
           ...(accountMetaNames.has('Billing_City') ? { Billing_City: 'Dubai' } : {}),
           ...(accountMetaNames.has('Billing_Country')
             ? { Billing_Country: 'United Arab Emirates' }
             : {}),
           ...(accountMetaNames.has('Description')
-            ? { Description: `Fictional UAE demo account [${DEMO_SEED_MARKER}]` }
+            ? { Description: `Fictional UAE demo account [${profile.marker}]` }
             : {}),
         },
         metadataByModule.Accounts
@@ -216,7 +257,7 @@ export function createDemoSeeder(crm: DemoSeederCrmClient = createCrmClient()) {
         if (execute) {
           const created = await crm.createModuleRecord('Accounts', accountPayload, {
             correlationId,
-            idempotencyKey: `${DEMO_SEED_MARKER}:account`,
+            idempotencyKey: `${profile.marker}:account`,
           });
           accountId = created.data.id;
         }
@@ -231,25 +272,25 @@ export function createDemoSeeder(crm: DemoSeederCrmClient = createCrmClient()) {
       }
 
       // 2. Contact lookup / create
-      const contactCriteria = `(Email:equals:${DEMO_CONTACT_EMAIL})`;
+      const contactCriteria = `(Email:equals:${profile.contactEmail})`;
       const existingContacts = await crm.searchModuleRecords('Contacts', contactCriteria, {
         correlationId,
       });
       const matchedContact = existingContacts.data.records.find((r) =>
-        hasMarkerOrExactName(r, 'Email', DEMO_CONTACT_EMAIL)
+        hasMarkerOrExactName(r, 'Email', profile.contactEmail, profile.marker)
       );
 
       const contactMetaNames = new Set(metadataByModule.Contacts.map((f) => f.apiName));
       const contactPayload = filterPayloadToValidMetadataFields(
         'Contacts',
         {
-          First_Name: DEMO_CONTACT_FIRST_NAME,
-          Last_Name: DEMO_CONTACT_LAST_NAME,
-          Email: DEMO_CONTACT_EMAIL,
-          ...(contactMetaNames.has('Phone') ? { Phone: DEMO_CONTACT_PHONE } : {}),
+          First_Name: profile.contactFirstName,
+          Last_Name: profile.contactLastName,
+          Email: profile.contactEmail,
+          ...(contactMetaNames.has('Phone') ? { Phone: profile.contactPhone } : {}),
           ...(accountId ? { Account_Name: { id: accountId } } : {}),
           ...(contactMetaNames.has('Description')
-            ? { Description: `Fictional demo contact [${DEMO_SEED_MARKER}]` }
+            ? { Description: `Fictional demo contact [${profile.marker}]` }
             : {}),
         },
         metadataByModule.Contacts
@@ -269,7 +310,7 @@ export function createDemoSeeder(crm: DemoSeederCrmClient = createCrmClient()) {
         if (execute) {
           const created = await crm.createModuleRecord('Contacts', contactPayload, {
             correlationId,
-            idempotencyKey: `${DEMO_SEED_MARKER}:contact`,
+            idempotencyKey: `${profile.marker}:contact`,
           });
           contactId = created.data.id;
         }
@@ -286,7 +327,7 @@ export function createDemoSeeder(crm: DemoSeederCrmClient = createCrmClient()) {
         });
       }
 
-      // 3. Product lookup / create
+      // 3. Product lookup / create (always reuses mapped COMPLY-DEMO-ERP-001)
       const productMetaNames = new Set(metadataByModule.Products.map((f) => f.apiName));
       const productCriteria = productMetaNames.has('Product_Code')
         ? `(Product_Code:equals:${DEMO_PRODUCT_CODE})`
@@ -297,8 +338,8 @@ export function createDemoSeeder(crm: DemoSeederCrmClient = createCrmClient()) {
       });
       const matchedProduct = existingProducts.data.records.find((r) =>
         productMetaNames.has('Product_Code')
-          ? hasMarkerOrExactName(r, 'Product_Code', DEMO_PRODUCT_CODE)
-          : hasMarkerOrExactName(r, 'Product_Name', DEMO_PRODUCT_NAME)
+          ? hasMarkerOrExactName(r, 'Product_Code', DEMO_PRODUCT_CODE, DEMO_SEED_MARKER)
+          : hasMarkerOrExactName(r, 'Product_Name', DEMO_PRODUCT_NAME, DEMO_SEED_MARKER)
       );
 
       const productPayload = filterPayloadToValidMetadataFields(
@@ -306,7 +347,7 @@ export function createDemoSeeder(crm: DemoSeederCrmClient = createCrmClient()) {
         {
           Product_Name: DEMO_PRODUCT_NAME,
           ...(productMetaNames.has('Product_Code') ? { Product_Code: DEMO_PRODUCT_CODE } : {}),
-          ...(productMetaNames.has('Unit_Price') ? { Unit_Price: DEMO_DEAL_AMOUNT } : {}),
+          ...(productMetaNames.has('Unit_Price') ? { Unit_Price: profile.dealAmount } : {}),
           ...(productMetaNames.has('Product_Active') ? { Product_Active: true } : {}),
           ...(selectedProductCategory ? { Product_Category: selectedProductCategory } : {}),
           ...(productMetaNames.has('Description')
@@ -345,12 +386,12 @@ export function createDemoSeeder(crm: DemoSeederCrmClient = createCrmClient()) {
       }
 
       // 4. Deal lookup / create
-      const dealCriteria = `(Deal_Name:equals:${DEMO_DEAL_NAME})`;
+      const dealCriteria = `(Deal_Name:equals:${profile.dealName})`;
       const existingDeals = await crm.searchModuleRecords('Deals', dealCriteria, {
         correlationId,
       });
       const matchedDeal = existingDeals.data.records.find((r) =>
-        hasMarkerOrExactName(r, 'Deal_Name', DEMO_DEAL_NAME)
+        hasMarkerOrExactName(r, 'Deal_Name', profile.dealName, profile.marker)
       );
 
       const dealMetaNames = new Set(metadataByModule.Deals.map((f) => f.apiName));
@@ -363,11 +404,11 @@ export function createDemoSeeder(crm: DemoSeederCrmClient = createCrmClient()) {
       const dealPayload = filterPayloadToValidMetadataFields(
         'Deals',
         {
-          Deal_Name: DEMO_DEAL_NAME,
+          Deal_Name: profile.dealName,
           Stage: 'Closed Won',
-          Amount: DEMO_DEAL_AMOUNT,
-          Closing_Date: DEMO_DEAL_CLOSING_DATE,
-          ...(dealMetaNames.has('Go_live_date') ? { Go_live_date: DEMO_DEAL_GO_LIVE_DATE } : {}),
+          Amount: profile.dealAmount,
+          Closing_Date: profile.closingDate,
+          ...(dealMetaNames.has('Go_live_date') ? { Go_live_date: profile.goLiveDate } : {}),
           ...(accountId ? { Account_Name: { id: accountId } } : {}),
           ...(contactId ? { Contact_Name: { id: contactId } } : {}),
           ...(supportsProductDetailsSubform && productId
@@ -376,7 +417,7 @@ export function createDemoSeeder(crm: DemoSeederCrmClient = createCrmClient()) {
                   {
                     product: { id: productId },
                     quantity: 1,
-                    list_price: DEMO_DEAL_AMOUNT,
+                    list_price: profile.dealAmount,
                   },
                 ],
               }
@@ -385,7 +426,7 @@ export function createDemoSeeder(crm: DemoSeederCrmClient = createCrmClient()) {
             ? { Integration_Status: selectedIntegrationStatus }
             : {}),
           ...(dealMetaNames.has('Description')
-            ? { Description: `Fictional demo deal for AED 120,000 + 5% VAT scenario [${DEMO_SEED_MARKER}]` }
+            ? { Description: profile.dealDescription }
             : {}),
         },
         metadataByModule.Deals
@@ -405,7 +446,7 @@ export function createDemoSeeder(crm: DemoSeederCrmClient = createCrmClient()) {
         if (execute) {
           const created = await crm.createModuleRecord('Deals', dealPayload, {
             correlationId,
-            idempotencyKey: `${DEMO_SEED_MARKER}:deal`,
+            idempotencyKey: `${profile.marker}:deal`,
           });
           dealId = created.data.id;
         }
@@ -446,7 +487,7 @@ export function createDemoSeeder(crm: DemoSeederCrmClient = createCrmClient()) {
         if (execute && dealId && productId && !supportsProductDetailsSubform) {
           await crm.associateDealProduct(dealId, productId, {
             correlationId,
-            idempotencyKey: `${DEMO_SEED_MARKER}:deal-product`,
+            idempotencyKey: `${profile.marker}:deal-product`,
           });
           productAssociated = true;
         } else if (execute && dealId && productId && supportsProductDetailsSubform && !matchedDeal) {
@@ -454,7 +495,7 @@ export function createDemoSeeder(crm: DemoSeederCrmClient = createCrmClient()) {
         } else if (execute && dealId && productId && supportsProductDetailsSubform && matchedDeal) {
           await crm.associateDealProduct(dealId, productId, {
             correlationId,
-            idempotencyKey: `${DEMO_SEED_MARKER}:deal-product`,
+            idempotencyKey: `${profile.marker}:deal-product`,
           });
           productAssociated = true;
         }
@@ -467,8 +508,8 @@ export function createDemoSeeder(crm: DemoSeederCrmClient = createCrmClient()) {
             dealId && productId
               ? `Deals/${dealId}/Products missing ${productId}`
               : supportsProductDetailsSubform
-                ? 'Include Product_Details line item (quantity=1, list_price=120000) on POST /crm/v7/Deals'
-                : 'Link Demo Product (Unit_Price=120000) to Demo Deal via PUT /crm/v7/Deals/{dealId}/Products',
+                ? `Include Product_Details line item (quantity=1, list_price=${profile.dealAmount}) on POST /crm/v7/Deals`
+                : `Link Demo Product (Unit_Price=${profile.dealAmount}) to Demo Deal via PUT /crm/v7/Deals/{dealId}/Products`,
           validatedFieldNames: supportsProductDetailsSubform
             ? ['Product_Details']
             : ['id'],
@@ -477,7 +518,7 @@ export function createDemoSeeder(crm: DemoSeederCrmClient = createCrmClient()) {
 
       return {
         mode: execute ? 'EXECUTED' : 'DRY_RUN',
-        marker: DEMO_SEED_MARKER,
+        marker: profile.marker,
         executedAt: new Date().toISOString(),
         correlationId,
         metadataVerifiedModules: modules,

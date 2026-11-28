@@ -897,6 +897,26 @@ describe('Zoho Books Sales Order Synchronization', () => {
     expect(() => parseSalesOrderSyncCliArgs(['--dry-run', '--reconcile-only'], {})).toThrow(
       '--reconcile-only cannot be combined with --dry-run'
     );
+    expect(
+      parseSalesOrderSyncCliArgs(
+        ['--deal-id=deal_dual_1', '--tax-mode=simulated', '--execute'],
+        {}
+      )
+    ).toEqual({
+      dryRun: false,
+      reconcileOnly: false,
+      taxMode: 'DEMO_SIMULATED_VAT',
+      crmDealId: 'deal_dual_1',
+    });
+    expect(parseSalesOrderSyncCliArgs(['--deal-id', 'deal_dual_1'], {})).toEqual({
+      dryRun: true,
+      reconcileOnly: false,
+      taxMode: 'NATIVE_UAE_VAT',
+      crmDealId: 'deal_dual_1',
+    });
+    expect(() => parseSalesOrderSyncCliArgs(['--deal-id='], {})).toThrow(
+      '--deal-id requires a non-empty value'
+    );
   });
 
   it('6. handles DEMO_SIMULATED_VAT cleanly: no tax_id/TRN, separate non-tax line item, exact 50/30/20 milestones, no mode mixing, and idempotent reuse', async () => {

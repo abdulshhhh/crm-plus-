@@ -1,3 +1,4 @@
+import { readCliFlagValue } from '../lib/cliArgs';
 import { disconnectPrisma } from '../lib/prisma';
 import { KNOWN_DEMO_CRM_IDS } from '../modules/demo/demoCrmVerificationService';
 import {
@@ -9,7 +10,7 @@ import { salesOrderSyncService } from '../modules/salesOrders/salesOrderSyncServ
 export function parseSalesOrderSyncCliArgs(
   argv: string[],
   envVars: NodeJS.ProcessEnv = process.env
-): { dryRun: boolean; reconcileOnly: boolean; taxMode: TaxModeValue } {
+): { dryRun: boolean; reconcileOnly: boolean; taxMode: TaxModeValue; crmDealId?: string } {
   const args = new Set(argv);
   const reconcileOnly = args.has('--reconcile-only');
   if (reconcileOnly && args.has('--dry-run')) {
@@ -21,20 +22,24 @@ export function parseSalesOrderSyncCliArgs(
 
   const flagArg = argv.find((a) => a.startsWith('--tax-mode='));
   const rawMode = flagArg ? flagArg.slice('--tax-mode='.length) : envVars.DEMO_TAX_MODE;
+  const crmDealId = readCliFlagValue(argv, '--deal-id');
 
   return {
     dryRun,
     reconcileOnly,
     taxMode: parseTaxModeInput(rawMode),
+    ...(crmDealId ? { crmDealId } : {}),
   };
 }
 
 async function main(): Promise<void> {
-  const { dryRun, reconcileOnly, taxMode } = parseSalesOrderSyncCliArgs(process.argv.slice(2));
+  const { dryRun, reconcileOnly, taxMode, crmDealId } = parseSalesOrderSyncCliArgs(
+    process.argv.slice(2)
+  );
 
   try {
     const result = await salesOrderSyncService.syncSalesOrder({
-      crmDealId: KNOWN_DEMO_CRM_IDS.dealId,
+      crmDealId: crmDealId ?? KNOWN_DEMO_CRM_IDS.dealId,
       vatRate: '5.00',
       taxMode,
       dryRun,

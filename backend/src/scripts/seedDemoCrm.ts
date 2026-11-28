@@ -5,6 +5,7 @@ import { demoSeeder } from '../modules/demo/demoSeeder';
 
 export interface SeedCliOptions {
   execute: boolean;
+  dualInvoiceDemo?: boolean;
 }
 
 export function parseSeedCliArgs(
@@ -12,24 +13,36 @@ export function parseSeedCliArgs(
   envVars: NodeJS.ProcessEnv = process.env
 ): SeedCliOptions {
   const args = new Set(argv);
+  const dualInvoiceDemo =
+    args.has('--dual-invoice-demo') || envVars.npm_config_dual_invoice_demo === 'true';
   if (args.has('--dry-run')) {
-    return { execute: false };
+    return {
+      execute: false,
+      ...(dualInvoiceDemo ? { dualInvoiceDemo: true } : {}),
+    };
   }
   return {
     execute: args.has('--execute') || envVars.npm_config_execute === 'true',
+    ...(dualInvoiceDemo ? { dualInvoiceDemo: true } : {}),
   };
 }
 
 async function main(): Promise<void> {
-  const { execute } = parseSeedCliArgs(process.argv.slice(2));
+  const { execute, dualInvoiceDemo } = parseSeedCliArgs(process.argv.slice(2));
 
   try {
-    const report = await demoSeeder.seedDemoRecords({ execute });
+    const report = await demoSeeder.seedDemoRecords({
+      execute,
+      ...(dualInvoiceDemo ? { dualInvoiceDemo: true } : {}),
+    });
 
     if (execute) {
+      const targetFilename = dualInvoiceDemo
+        ? 'docs/dual-invoice-demo-seed-result.json'
+        : 'docs/demo-seed-result.json';
       const resultPath = process.cwd().endsWith('backend')
-        ? path.resolve(process.cwd(), '../docs/demo-seed-result.json')
-        : path.resolve(process.cwd(), 'docs/demo-seed-result.json');
+        ? path.resolve(process.cwd(), `../${targetFilename}`)
+        : path.resolve(process.cwd(), targetFilename);
       await fs.mkdir(path.dirname(resultPath), { recursive: true });
       await fs.writeFile(resultPath, `${JSON.stringify(report, null, 2)}\n`, 'utf8');
     }

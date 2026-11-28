@@ -930,6 +930,17 @@ describe('Milestone Invoice Workflow (Task 013)', () => {
     });
     expect(parseScheduledInvoicesCliArgs([], {})).toEqual({ dryRun: true });
     expect(parseScheduledInvoicesCliArgs(['--execute'], {})).toEqual({ dryRun: false });
+    expect(parseScheduledInvoicesCliArgs(['--deal-id=deal_dual_1'], {})).toEqual({
+      dryRun: true,
+      crmDealId: 'deal_dual_1',
+    });
+    expect(parseScheduledInvoicesCliArgs(['--deal-id', 'deal_dual_1', '--execute'], {})).toEqual({
+      dryRun: false,
+      crmDealId: 'deal_dual_1',
+    });
+    expect(() => parseScheduledInvoicesCliArgs(['--deal-id='], {})).toThrow(
+      '--deal-id requires a non-empty value'
+    );
   });
 
   it('5. scheduleMilestonesOnly persists 3 milestones and 2 future outbox jobs with zero Books API or Invoice writes on valid synced deal', async () => {
@@ -1148,5 +1159,261 @@ describe('Milestone Invoice Workflow (Task 013)', () => {
     expect(scheduleSpy).toHaveBeenCalledTimes(1);
     expect(scheduleSpy).toHaveBeenCalledWith({ crmDealId: '8626000000268001' });
     expect(disconnectSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('7. processDueScheduledInvoices with crmDealId isolates target dual-invoice deal and never touches unrelated due or original deals', async () => {
+    const baseRepo = createInMemoryMilestoneInvoiceRepo();
+    const dualCustomer: Customer = {
+      ...baseRepo.deal.customer,
+      id: 'cust_dual_1',
+      name: 'Complyance Dual-Invoice Sandbox LLC',
+      companyName: 'Complyance Dual-Invoice Sandbox LLC',
+      crmCustomerId: 'acc_dual_1',
+      zohoContactId: '12406000000009999',
+    };
+    const dualSalesOrder: SalesOrder = {
+      ...baseRepo.deal.salesOrders[0]!,
+      id: 'so_dual_1',
+      zohoSalesOrderId: '12406000000099171',
+      zohoSalesOrderNumber: 'SO-DUAL-01',
+      dealId: 'deal_dual_1',
+      idempotencyKey: 'books-salesorder:170000552713:deal_dual_1',
+    };
+    const dualDeal: DealWithRelations = {
+      ...baseRepo.deal,
+      id: 'deal_dual_1',
+      crmDealId: 'deal_dual_1',
+      title: 'Complyance Dual-Invoice Demo — Historical Go-Live',
+      customerId: 'cust_dual_1',
+      goLiveDate: new Date('2026-11-01T09:00:00+04:00'),
+      closedWonAt: new Date('2026-10-15T00:00:00Z'),
+      idempotencyKey: 'deal:deal_dual_1',
+      customer: dualCustomer,
+      salesOrders: [dualSalesOrder],
+      milestones: [],
+      dealProducts: [],
+    };
+
+    const dealsByCrmId = new Map<string, DealWithRelations>([
+      ['8626000000268001', baseRepo.deal],
+      ['deal_dual_1', dualDeal],
+    ]);
+
+    const repo: MilestoneInvoiceRepository = {
+      ...baseRepo,
+      async findDealWithRelations(crmDealId) {
+        const deal = dealsByCrmId.get(crmDealId);
+        if (!deal) return null;
+        return {
+          ...deal,
+          milestones: Array.from(baseRepo.milestonesByKey.values()).filter(
+            (m) => m.dealId === deal.id
+          ),
+        };
+      },
+    };
+
+    // Pre-existing due job for an unrelated deal and future job for 8626000000268001
+    await repo.ensureScheduledOutboxJob({
+      aggregateId: 'ms_other_due_1',
+      eventType: 'ZOHO_BOOKS_MILESTONE_INVOICE_SCHEDULED',
+      idempotencyKey: 'books-invoice:170000552713:deal_other_due:GO_LIVE',
+      correlationId: 'corr-other',
+      nextRetryAt: new Date('2026-10-01T00:00:00Z'),
+      payload: {
+        outcome: 'SCHEDULED',
+        taxMode: 'DEMO_SIMULATED_VAT',
+        crmDealId: 'deal_other_due',
+        dealId: 'deal_other_internal',
+        milestoneId: 'ms_other_due_1',
+        milestoneType: 'GO_LIVE',
+        zohoSalesOrderId: '12406000000088888',
+        zohoContactId: '12406000000088887',
+        organizationId: '170000552713',
+        idempotencyKey: 'books-invoice:170000552713:deal_other_due:GO_LIVE',
+        referenceNumber: 'deal_other_due-GO_LIVE',
+        initialCorrelationId: 'corr-other',
+        lastCorrelationId: 'corr-other',
+        scheduledFor: '2026-10-01T00:00:00Z',
+        expectedAmount: '37800.00',
+      },
+    });
+    await repo.ensureScheduledOutboxJob({
+      aggregateId: 'ms_orig_golive',
+      eventType: 'ZOHO_BOOKS_MILESTONE_INVOICE_SCHEDULED',
+      idempotencyKey: 'books-invoice:170000552713:8626000000268001:GO_LIVE',
+      correlationId: 'corr-orig',
+      nextRetryAt: new Date('2026-12-15T05:00:00Z'),
+      payload: {
+        outcome: 'SCHEDULED',
+        taxMode: 'DEMO_SIMULATED_VAT',
+        crmDealId: '8626000000268001',
+        dealId: 'deal_demo_1',
+        milestoneId: 'ms_orig_golive',
+        milestoneType: 'GO_LIVE',
+        zohoSalesOrderId: '12406000000006171',
+        zohoContactId: '12406000000009002',
+        organizationId: '170000552713',
+        idempotencyKey: 'books-invoice:170000552713:8626000000268001:GO_LIVE',
+        referenceNumber: '8626000000268001-GO_LIVE',
+        initialCorrelationId: 'corr-orig',
+        lastCorrelationId: 'corr-orig',
+        scheduledFor: '2026-12-15T05:00:00Z',
+        expectedAmount: '37800.00',
+      },
+    });
+
+    const createdInvoices: Array<{
+      invoice_id: string;
+      invoice_number: string;
+      reference_number: string;
+      salesorder_id: string;
+      customer_id: string;
+      status: string;
+      currency_code: string;
+      total: number;
+      balance: number;
+      line_items: unknown[];
+      payments: unknown[];
+    }> = [];
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+
+      if (method === 'GET' && url.includes('/books/v3/salesorders/12406000000099171')) {
+        return new Response(
+          JSON.stringify({
+            code: 0,
+            message: 'success',
+            salesorder: {
+              salesorder_id: '12406000000099171',
+              salesorder_number: 'SO-DUAL-01',
+              customer_id: '12406000000009999',
+              status: 'open',
+              line_items: [
+                {
+                  line_item_id: 'so_li_dual_1',
+                  item_id: '12406000000006149',
+                  name: 'ERP Implementation Services',
+                  quantity: 1,
+                  rate: 120000,
+                },
+                {
+                  line_item_id: 'so_li_dual_2',
+                  name: 'Demo-only VAT simulation (not a tax)',
+                  quantity: 1,
+                  rate: 6000,
+                },
+              ],
+            },
+          }),
+          { status: 200 }
+        );
+      }
+
+      if (method === 'GET' && url.includes('/books/v3/invoices?')) {
+        return new Response(
+          JSON.stringify({ code: 0, message: 'success', invoices: createdInvoices }),
+          { status: 200 }
+        );
+      }
+
+      const invoiceByIdMatch = url.match(/\/books\/v3\/invoices\/([^/?]+)/);
+      if (method === 'GET' && invoiceByIdMatch) {
+        const found = createdInvoices.find((inv) => inv.invoice_id === invoiceByIdMatch[1]);
+        if (found) {
+          return new Response(JSON.stringify({ code: 0, message: 'success', invoice: found }), {
+            status: 200,
+          });
+        }
+      }
+
+      if (method === 'POST' && url.includes('/books/v3/invoices?')) {
+        const body = JSON.parse(String(init?.body)) as {
+          reference_number: string;
+          salesorder_id: string;
+        };
+        expect(body.salesorder_id).toBe('12406000000099171');
+        const idx = createdInvoices.length + 1;
+        const invoice = {
+          invoice_id: `inv_dual_${idx}`,
+          invoice_number: `INV-DUAL-00${idx}`,
+          reference_number: body.reference_number,
+          salesorder_id: body.salesorder_id,
+          customer_id: '12406000000009999',
+          status: 'sent',
+          currency_code: 'AED',
+          total: body.reference_number.endsWith('SIGNING') ? 63000 : 37800,
+          balance: body.reference_number.endsWith('SIGNING') ? 63000 : 37800,
+          line_items: [],
+          payments: [],
+        };
+        createdInvoices.push(invoice);
+        return new Response(
+          JSON.stringify({
+            code: 0,
+            message: 'success',
+            invoice,
+          }),
+          { status: 201 }
+        );
+      }
+
+      throw new Error(`Unexpected Books call: ${method} ${url}`);
+    });
+
+    const service = createMilestoneInvoiceService({
+      books: createBooksClient({
+        tokenProvider: makeTokenProvider(),
+        fetchImpl: fetchMock,
+        apiLogWriter: { async write() {} },
+      }),
+      repository: repo,
+      now: () => new Date('2026-11-29T04:00:00.000Z'),
+    });
+
+    await service.scheduleMilestonesOnly({ crmDealId: 'deal_dual_1' });
+    const signingRes = await service.issueMilestoneInvoice({
+      crmDealId: 'deal_dual_1',
+      milestoneType: 'SIGNING',
+      dryRun: false,
+    });
+    expect(signingRes.outcome).toBe('CREATED');
+    expect(signingRes.zohoSalesOrderId).toBe('12406000000099171');
+
+    const dueDry = await service.processDueScheduledInvoices({
+      crmDealId: 'deal_dual_1',
+      dryRun: true,
+    });
+    expect(dueDry.dueCount).toBe(1);
+    expect(dueDry.results[0]?.crmDealId).toBe('deal_dual_1');
+    expect(dueDry.results[0]?.milestoneType).toBe('GO_LIVE');
+    expect(dueDry.results[0]?.outcome).toBe('DRY_RUN_CREATE_PLANNED');
+    expect(createdInvoices.map((inv) => inv.reference_number)).toEqual(['deal_dual_1-SIGNING']);
+
+    const dueExec = await service.processDueScheduledInvoices({
+      crmDealId: 'deal_dual_1',
+      dryRun: false,
+    });
+    expect(dueExec.dueCount).toBe(1);
+    expect(dueExec.results[0]?.crmDealId).toBe('deal_dual_1');
+    expect(dueExec.results[0]?.milestoneType).toBe('GO_LIVE');
+    expect(dueExec.results[0]?.outcome).toBe('CREATED');
+    expect(dueExec.results[0]?.zohoSalesOrderId).toBe('12406000000099171');
+
+    // Both invoices share the exact same Sales Order; unrelated due job & original deal remain untouched
+    expect(createdInvoices.map((inv) => inv.reference_number)).toEqual([
+      'deal_dual_1-SIGNING',
+      'deal_dual_1-GO_LIVE',
+    ]);
+    expect(
+      baseRepo.outboxByKey.get('books-invoice:170000552713:deal_other_due:GO_LIVE')?.status
+    ).toBe(OutboxEventStatus.PENDING);
+    expect(
+      baseRepo.outboxByKey.get('books-invoice:170000552713:8626000000268001:GO_LIVE')?.status
+    ).toBe(OutboxEventStatus.PENDING);
+    expect(
+      baseRepo.outboxByKey.get('books-invoice:170000552713:deal_dual_1:FINAL')?.status
+    ).toBe(OutboxEventStatus.PENDING);
   });
 });

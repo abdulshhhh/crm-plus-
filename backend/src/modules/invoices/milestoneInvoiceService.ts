@@ -2123,6 +2123,7 @@ export function createMilestoneInvoiceService(
     limit?: number;
     dryRun?: boolean;
     correlationId?: string;
+    crmDealId?: string;
   } = {}): Promise<{
     evaluatedAt: string;
     dueCount: number;
@@ -2130,13 +2131,20 @@ export function createMilestoneInvoiceService(
   }> {
     const currentNow = now();
     const limit = options.limit ?? 20;
-    const dueJobs = await repository.findDueScheduledOutboxJobs(currentNow, limit);
-    const results: MilestoneInvoiceSyncResult[] = [];
+    const fetchLimit = options.crmDealId ? Math.max(limit * 10, 200) : limit;
+    const dueJobs = await repository.findDueScheduledOutboxJobs(currentNow, fetchLimit);
+    const matchingPayloads: MilestoneInvoiceOutboxPayload[] = [];
 
     for (const job of dueJobs) {
       const payload = parseMilestoneInvoiceOutboxPayload(job.payload);
       if (!payload) continue;
+      if (options.crmDealId && payload.crmDealId !== options.crmDealId) continue;
+      matchingPayloads.push(payload);
+      if (matchingPayloads.length >= limit) break;
+    }
 
+    const results: MilestoneInvoiceSyncResult[] = [];
+    for (const payload of matchingPayloads) {
       const res = await issueMilestoneInvoice({
         crmDealId: payload.crmDealId,
         milestoneType: payload.milestoneType,
@@ -2148,7 +2156,7 @@ export function createMilestoneInvoiceService(
 
     return {
       evaluatedAt: currentNow.toISOString(),
-      dueCount: dueJobs.length,
+      dueCount: matchingPayloads.length,
       results,
     };
   }
