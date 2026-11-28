@@ -27,7 +27,7 @@ For full component & sequence Mermaid diagrams, see [docs/architecture.md](docs/
 - **Database & Queue:** PostgreSQL 16, Redis 7
 - **Frontend Console:** React 18, TypeScript, Vite, Tailwind CSS, shadcn/ui-compatible primitives, Lucide icons
 - **Testing:** Vitest, Supertest
-- **Deployment Target:** Docker & Nginx on AWS EC2 (`infrastructure/`)
+- **Deployment:** Docker Compose, AWS EC2, Nginx, Caddy HTTPS reverse proxy
 
 ---
 
@@ -185,7 +185,7 @@ npm run reconcile:books
 ## 8. Known Limitations
 
 1. **UAE VAT Disabled in Demo Org:** Org `170000552713` has VAT disabled (`is_tax_enabled: false`, `taxes: []`), so live transactions operate explicitly in `DEMO_SIMULATED_VAT` (`Demo-only VAT simulation (not a tax)`) rather than claiming statutory UAE Tax Invoices.
-2. **AWS Production Deployment Pending Provisioning Approval:** The codebase includes full production Docker/Caddy/EC2 deployment definitions, while provisioning a new AWS EC2 instance / domain / TLS endpoint awaits explicit cost approval in account `820242941291` (`us-west-2`).
+2. **Production Deployment:** The application is deployed on AWS EC2 in the Mumbai region using Docker Compose, PostgreSQL, Redis, the backend API, worker, Nginx, and Caddy-managed HTTPS. The public dashboard and health endpoint are available at `https://13.127.249.240.nip.io`. Zoho live financial mutations remain subject to explicit operator authorization.
 3. **15-Customer / 20-Deal V2 Dataset Staged in Dry-Run:** Verified offline and via live read-only Zoho CRM `GET` search (`docs/demo-dataset-v2-live-dryrun-report.json`); bulk Zoho writes are held behind explicit `--execute` operator authorization.
 
 ---
