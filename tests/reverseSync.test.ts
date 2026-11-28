@@ -1136,4 +1136,282 @@ describe('Zoho Books reverse sync & reconciliation (Task 015)', () => {
       crmDealId: '8626000000268001',
     });
   });
+
+  it('4. booksClient.listCustomerPayments supports documented customer_payments and backward-compatible customerpayments without list allocations', async () => {
+    let callIdx = 0;
+    const fetchMock = vi.fn<typeof fetch>(async () => {
+      callIdx += 1;
+      if (callIdx === 1) {
+        return new Response(
+          JSON.stringify({
+            code: 0,
+            message: 'success',
+            customer_payments: [
+              {
+                payment_id: 'PAY_DOC_1',
+                payment_number: '1',
+                customer_id: 'CUST_1',
+                amount: 20000,
+                unused_amount: 0,
+                date: '2026-11-28',
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          code: 0,
+          message: 'success',
+          customerpayments: [
+            {
+              payment_id: 'PAY_LEGACY_1',
+              payment_number: '2',
+              customer_id: 'CUST_1',
+              amount: 5000,
+              unused_amount: 0,
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    });
+
+    const books = createBooksClient({
+      tokenProvider: makeTokenProvider(),
+      fetchImpl: fetchMock,
+      apiLogWriter: { async write() {} },
+    });
+
+    const docRes = await books.listCustomerPayments({ customerId: 'CUST_1' });
+    expect(docRes.data).toHaveLength(1);
+    expect(docRes.data[0].paymentId).toBe('PAY_DOC_1');
+    expect(docRes.data[0].invoices).toEqual([]);
+
+    const legacyRes = await books.listCustomerPayments({ customerId: 'CUST_1' });
+    expect(legacyRes.data).toHaveLength(1);
+    expect(legacyRes.data[0].paymentId).toBe('PAY_LEGACY_1');
+  });
+
+  it('5. reconciles customer_payments lacking list allocations by fetching payment details, allocates cleanly, ignores other-deal/other-customer payments, and stays idempotent', async () => {
+    const repo = createInMemoryReverseSyncRepo();
+    let crmPutCount = 0;
+    let lastCrmPayload: Record<string, unknown> | undefined;
+    const detailCalls: string[] = [];
+
+    const fetchMock = vi.fn<typeof fetch>(async (url, init) => {
+      const target = String(url);
+      if (target.includes('/books/v3/invoices?')) {
+        return new Response(
+          JSON.stringify({
+            code: 0,
+            message: 'success',
+            invoices: [
+              {
+                invoice_id: '12406000000006180',
+                invoice_number: 'INV-000001',
+                salesorder_id: '12406000000006171',
+                customer_id: '12406000000009002',
+                status: 'partially_paid',
+                total: 63000,
+                balance: 43000,
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      if (target.includes('/books/v3/invoices/12406000000006180')) {
+        return new Response(
+          JSON.stringify({
+            code: 0,
+            message: 'success',
+            invoice: {
+              invoice_id: '12406000000006180',
+              invoice_number: 'INV-000001',
+              salesorder_id: '12406000000006171',
+              customer_id: '12406000000009002',
+              status: 'partially_paid',
+              total: 63000,
+              balance: 43000,
+              due_date: '2026-12-15',
+              // Deliberately omit `payments` array on invoice GET too so discovery relies strictly on customer_payments list -> payment detail
+              payments: [],
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      if (target.includes('/books/v3/customerpayments?')) {
+        return new Response(
+          JSON.stringify({
+            code: 0,
+            message: 'success',
+            // Documented Zoho Books `customer_payments` key, WITHOUT `invoices` allocations on list summaries
+            customer_payments: [
+              {
+                payment_id: '12406000000006195',
+                payment_number: '1',
+                customer_id: '12406000000009002',
+                amount: 20000,
+                unused_amount: 0,
+                date: '2026-11-28',
+              },
+              {
+                payment_id: 'PAY_OTHER_DEAL',
+                payment_number: '2',
+                customer_id: '12406000000009002',
+                amount: 15000,
+                unused_amount: 0,
+                date: '2026-11-28',
+              },
+              {
+                payment_id: 'PAY_WRONG_CUSTOMER',
+                payment_number: '99',
+                customer_id: 'OTHER_CUST_999',
+                amount: 9000,
+                unused_amount: 0,
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      if (target.includes('/books/v3/customerpayments/12406000000006195')) {
+        detailCalls.push('12406000000006195');
+        return new Response(
+          JSON.stringify({
+            code: 0,
+            message: 'success',
+            payment: {
+              payment_id: '12406000000006195',
+              payment_number: '1',
+              customer_id: '12406000000009002',
+              payment_mode: 'banktransfer',
+              amount: 20000,
+              unused_amount: 0,
+              date: '2026-11-28',
+              invoices: [
+                {
+                  invoice_id: '12406000000006180',
+                  invoice_number: 'INV-000001',
+                  amount_applied: 20000,
+                },
+              ],
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      if (target.includes('/books/v3/customerpayments/PAY_OTHER_DEAL')) {
+        detailCalls.push('PAY_OTHER_DEAL');
+        return new Response(
+          JSON.stringify({
+            code: 0,
+            message: 'success',
+            payment: {
+              payment_id: 'PAY_OTHER_DEAL',
+              payment_number: '2',
+              customer_id: '12406000000009002',
+              amount: 15000,
+              unused_amount: 0,
+              invoices: [
+                {
+                  invoice_id: 'INV_UNTRACKED_OTHER_DEAL',
+                  amount_applied: 15000,
+                },
+              ],
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      if (target.includes('/crm/v7/Deals/8626000000268001') && (!init?.method || init.method === 'GET')) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: '8626000000268001',
+                Stage: 'Closed Won',
+                Amount: 120000,
+                Integration_Status: 'synced',
+                Zoho_sales_order_id: '12406000000006171',
+                Sales_Order_Total: 126000,
+                total_invoiced: 63000,
+                Total_Collected: Number(
+                  repo.invoices[0]?.paymentAllocations.reduce(
+                    (s, a) => s + Number(a.allocatedAmount),
+                    0
+                  ) ?? 0
+                ),
+                Unpaid_Invoiced_Amount: Number(repo.invoices[0]?.balanceDue ?? 63000),
+                Uninvoiced_Amount: 63000,
+                Overdue_Amount: 0,
+                Invoiced_Percentage: 50,
+                Collected_Percentage:
+                  repo.invoices[0]?.paymentAllocations.length ? 15.87 : 0,
+                next_due_date: '2026-12-15',
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      if (init?.method === 'PUT' && target.endsWith('/crm/v7/Deals/8626000000268001')) {
+        crmPutCount += 1;
+        const body = JSON.parse(String(init.body)) as { data: Array<Record<string, unknown>> };
+        lastCrmPayload = body.data[0];
+        return new Response(JSON.stringify({ data: [{ code: 'SUCCESS', status: 'success' }] }), {
+          status: 200,
+        });
+      }
+      throw new Error(`Unexpected URL: ${target}`);
+    });
+
+    const service = createBooksReverseSyncService({
+      crm: createCrmClient({
+        tokenProvider: makeTokenProvider(),
+        fetchImpl: fetchMock,
+        apiLogWriter: { async write() {} },
+      }),
+      books: createBooksClient({
+        tokenProvider: makeTokenProvider(),
+        fetchImpl: fetchMock,
+        apiLogWriter: { async write() {} },
+      }),
+      repository: repo,
+      now: () => new Date('2026-11-28T16:00:00Z'),
+    });
+
+    // First reconciliation discovers customer_payments -> calls getCustomerPaymentById -> applies AED 20,000 allocation
+    const first = await service.runScheduledReconciliation({ dryRun: false });
+    expect(detailCalls).toEqual(['12406000000006195', 'PAY_OTHER_DEAL']);
+    expect(detailCalls).not.toContain('PAY_WRONG_CUSTOMER');
+    expect(first.dealsChanged).toBe(1);
+    expect(first.crmUpdatesPerformed).toBe(1);
+    expect(crmPutCount).toBe(1);
+
+    expect(repo.paymentsByZohoId.has('12406000000006195')).toBe(true);
+    expect(repo.paymentsByZohoId.has('PAY_OTHER_DEAL')).toBe(false);
+    expect(repo.paymentsByZohoId.has('PAY_WRONG_CUSTOMER')).toBe(false);
+
+    expect(repo.invoices[0].status).toBe(InvoiceStatus.PARTIALLY_PAID);
+    expect(repo.invoices[0].balanceDue.toFixed(2)).toBe('43000.00');
+    expect(repo.invoices[0].paymentAllocations).toHaveLength(1);
+    expect(repo.invoices[0].paymentAllocations[0].allocatedAmount.toFixed(2)).toBe('20000.00');
+
+    expect(first.dealResults[0].metrics.totalCollected).toBe('20000.00');
+    expect(first.dealResults[0].metrics.unpaidInvoicedAmount).toBe('43000.00');
+    expect(first.dealResults[0].metrics.collectedPercentage).toBe('15.87');
+    expect(lastCrmPayload?.Total_Collected).toBe(20000);
+    expect(lastCrmPayload?.Unpaid_Invoiced_Amount).toBe(43000);
+
+    // Second reconciliation is completely idempotent (no duplicate allocations, no extra CRM PUT)
+    const second = await service.runScheduledReconciliation({ dryRun: false });
+    expect(second.dealsChanged).toBe(0);
+    expect(second.crmUpdatesPerformed).toBe(0);
+    expect(crmPutCount).toBe(1);
+    expect(repo.invoices[0].paymentAllocations).toHaveLength(1);
+  });
 });

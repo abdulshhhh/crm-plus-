@@ -237,6 +237,7 @@ interface BooksListPayload {
   salesorder?: Record<string, unknown>;
   invoices?: Array<Record<string, unknown>>;
   invoice?: Record<string, unknown>;
+  customer_payments?: Array<Record<string, unknown>>;
   customerpayments?: Array<Record<string, unknown>>;
   payment?: Record<string, unknown>;
   customerpayment?: Record<string, unknown>;
@@ -316,7 +317,9 @@ function mapBooksCustomerPayment(entry: Record<string, unknown>): BooksCustomerP
       amountApplied:
         typeof inv.amount_applied === 'number' || typeof inv.amount_applied === 'string'
           ? inv.amount_applied
-          : null,
+          : typeof inv.applied_amount === 'number' || typeof inv.applied_amount === 'string'
+            ? inv.applied_amount
+            : null,
       balanceAmount:
         typeof inv.balance === 'number' || typeof inv.balance === 'string'
           ? inv.balance
@@ -1556,15 +1559,21 @@ export function createBooksClient(deps: {
             );
           }
           const payload = rawPayload as BooksListPayload;
-          if (payload.code !== 0 || !Array.isArray(payload.customerpayments)) {
+          const rawPayments = Array.isArray(payload.customer_payments)
+            ? payload.customer_payments
+            : Array.isArray(payload.customerpayments)
+              ? payload.customerpayments
+              : null;
+
+          if (payload.code !== 0 || rawPayments === null) {
             throw new ZohoApiRequestError(
-              `Zoho Books customerpayments lookup failed: ${payload.message ?? String(payload.code ?? 'missing customerpayments')}`,
+              `Zoho Books customer_payments lookup failed: ${payload.message ?? String(payload.code ?? 'missing customer_payments')}`,
               502,
               'ZOHO_BOOKS_PROVIDER_ERROR',
               { httpStatus, endpoint, durationMs: 0, retryCount: 0 }
             );
           }
-          const records = payload.customerpayments.map(mapBooksCustomerPayment);
+          const records = rawPayments.map(mapBooksCustomerPayment);
           return {
             data: records,
             recordCount: records.length,

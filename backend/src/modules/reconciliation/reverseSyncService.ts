@@ -1278,9 +1278,10 @@ export function createBooksReverseSyncService(
       }
     }
     for (const pay of remotePaymentsById.values()) {
-      if (pay.invoices.some((alloc) => verifiedRemoteInvoices.has(alloc.invoiceId))) {
-        paymentIdsToVerify.add(pay.paymentId);
-      }
+      if (!pay.paymentId) continue;
+      // Customer-filtered list summaries often omit `invoices`; fetch payment detail to inspect authoritative allocations
+      if (zohoContactId && pay.customerId && pay.customerId !== zohoContactId) continue;
+      paymentIdsToVerify.add(pay.paymentId);
     }
     for (const localInv of graph.invoices) {
       for (const alloc of localInv.paymentAllocations) {
@@ -1631,7 +1632,10 @@ export function createBooksReverseSyncService(
         continue;
       }
 
-      // Remote payment exists
+      // Remote payment exists — preserve strict customer ownership and deal-invoice matching
+      if (zohoContactId && remotePay.customerId && remotePay.customerId !== zohoContactId) {
+        continue;
+      }
       const belongsToDeal =
         remotePay.invoices.some((a) => verifiedRemoteInvoices.has(a.invoiceId)) ||
         Boolean(existingPay);
