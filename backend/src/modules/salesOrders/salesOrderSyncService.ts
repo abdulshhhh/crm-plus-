@@ -82,6 +82,8 @@ export interface SalesOrderSyncInput {
   vatRate?: string;
   taxMode?: TaxModeValue;
   dryRun?: boolean;
+  /** Reuse and verify an existing Books order only; never issue a create POST. */
+  reconcileOnly?: boolean;
   correlationId?: string;
   ensureDemoMapping?: boolean;
 }
@@ -2053,6 +2055,36 @@ export function createSalesOrderSyncService(
             milestoneAllocationDisclaimer: plan.milestoneAllocationDisclaimer,
             taxVerification: plan.taxVerification,
             failureReason: reason,
+          };
+        }
+
+        if (existingRemote.matches.length === 0 && input.reconcileOnly) {
+          const reason = 'Reconcile-only mode found no existing Books Sales Order; creation was explicitly disabled.';
+          await completeOutbox(
+            OutboxEventStatus.PENDING,
+            { ...currentPayload, outcome: 'BLOCKED', taxMode, lastCorrelationId: correlationId },
+            { lastError: reason }
+          );
+          return {
+            outcome: 'BLOCKED_PRECONDITION',
+            creationOutcome: 'NOT_ATTEMPTED',
+            taxMode,
+            idempotencyKey,
+            dryRun: false,
+            correlationId,
+            crmDealId: input.crmDealId,
+            crmAccountId: plan.customer.crmCustomerId,
+            dealId: lease.existingDeal?.id ?? null,
+            salesOrderId: lease.existingSalesOrder?.id ?? null,
+            zohoSalesOrderId: null,
+            zohoSalesOrderNumber: null,
+            zohoContactId: plan.customer.zohoContactId,
+            booksItemId: null,
+            financials: plan.financials,
+            milestones: plan.milestones,
+            milestoneAllocationDisclaimer: plan.milestoneAllocationDisclaimer,
+            taxVerification: plan.taxVerification,
+            blockerReason: reason,
           };
         }
 

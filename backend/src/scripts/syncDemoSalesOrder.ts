@@ -9,9 +9,13 @@ import { salesOrderSyncService } from '../modules/salesOrders/salesOrderSyncServ
 export function parseSalesOrderSyncCliArgs(
   argv: string[],
   envVars: NodeJS.ProcessEnv = process.env
-): { dryRun: boolean; taxMode: TaxModeValue } {
+): { dryRun: boolean; reconcileOnly: boolean; taxMode: TaxModeValue } {
   const args = new Set(argv);
-  const dryRun = args.has('--dry-run')
+  const reconcileOnly = args.has('--reconcile-only');
+  if (reconcileOnly && args.has('--dry-run')) {
+    throw new Error('--reconcile-only cannot be combined with --dry-run');
+  }
+  const dryRun = reconcileOnly ? false : args.has('--dry-run')
     ? true
     : !(args.has('--execute') || envVars.npm_config_execute === 'true');
 
@@ -20,12 +24,13 @@ export function parseSalesOrderSyncCliArgs(
 
   return {
     dryRun,
+    reconcileOnly,
     taxMode: parseTaxModeInput(rawMode),
   };
 }
 
 async function main(): Promise<void> {
-  const { dryRun, taxMode } = parseSalesOrderSyncCliArgs(process.argv.slice(2));
+  const { dryRun, reconcileOnly, taxMode } = parseSalesOrderSyncCliArgs(process.argv.slice(2));
 
   try {
     const result = await salesOrderSyncService.syncSalesOrder({
@@ -33,6 +38,7 @@ async function main(): Promise<void> {
       vatRate: '5.00',
       taxMode,
       dryRun,
+      reconcileOnly,
     });
     console.log(JSON.stringify(result, null, 2));
 
