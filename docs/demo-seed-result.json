@@ -1,0 +1,95 @@
+{
+  "mode": "EXECUTED",
+  "marker": "COMPLYANCE_DEMO_SEED_V1",
+  "executedAt": "2026-11-28T10:07:53.189Z",
+  "correlationId": "27339a00-e53d-4908-b897-7dd452bedbad",
+  "metadataVerifiedModules": [
+    "Accounts",
+    "Contacts",
+    "Products",
+    "Deals"
+  ],
+  "productAssociationStrategy": "DEAL_PRODUCTS_RELATED_LIST",
+  "selectedIntegrationStatus": "pending",
+  "selectedProductCategory": "Software",
+  "records": {
+    "accountId": "8626000000266001",
+    "contactId": "8626000000267001",
+    "productId": "8626000000264006",
+    "dealId": "8626000000268001",
+    "productAssociated": true
+  },
+  "operations": [
+    {
+      "step": 1,
+      "module": "Accounts",
+      "action": "CREATE",
+      "existingOrCreatedId": "8626000000266001",
+      "searchCriteria": "(Account_Name:equals:Complyance Demo Technologies)",
+      "validatedFieldNames": [
+        "Account_Name",
+        "Billing_City",
+        "Billing_Country",
+        "Description"
+      ]
+    },
+    {
+      "step": 2,
+      "module": "Contacts",
+      "action": "CREATE",
+      "existingOrCreatedId": "8626000000267001",
+      "searchCriteria": "(Email:equals:alex.morgan.demo@complyance-demo.invalid)",
+      "validatedFieldNames": [
+        "First_Name",
+        "Last_Name",
+        "Email",
+        "Phone",
+        "Account_Name",
+        "Description"
+      ]
+    },
+    {
+      "step": 3,
+      "module": "Products",
+      "action": "CREATE",
+      "existingOrCreatedId": "8626000000264006",
+      "searchCriteria": "(Product_Code:equals:COMPLY-DEMO-ERP-001)",
+      "validatedFieldNames": [
+        "Product_Name",
+        "Product_Code",
+        "Unit_Price",
+        "Product_Active",
+        "Product_Category",
+        "Description"
+      ]
+    },
+    {
+      "step": 4,
+      "module": "Deals",
+      "action": "CREATE",
+      "existingOrCreatedId": "8626000000268001",
+      "searchCriteria": "(Deal_Name:equals:Complyance ERP Implementation — Demo)",
+      "validatedFieldNames": [
+        "Deal_Name",
+        "Stage",
+        "Amount",
+        "Closing_Date",
+        "Go_live_date",
+        "Account_Name",
+        "Contact_Name",
+        "Integration_Status",
+        "Description"
+      ]
+    },
+    {
+      "step": 5,
+      "module": "Deals/Products",
+      "action": "ASSOCIATE",
+      "existingOrCreatedId": "8626000000264006",
+      "searchCriteria": "Deals/8626000000268001/Products missing 8626000000264006",
+      "validatedFieldNames": [
+        "id"
+      ]
+    }
+  ]
+}

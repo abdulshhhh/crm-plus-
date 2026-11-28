@@ -11,9 +11,12 @@ backend/dist/
 
 # Environment variables
 .env
+.env.prod
 .env.local
 .env.*.local
 !.env.example
+!.env.prod.example
+*.pem
 
 # Logs
 logs/

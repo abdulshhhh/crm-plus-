@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from 'express';
 import { env } from '../config/env';
+import { redactErrorMessage, redactSensitiveString } from '../lib/redaction';
 
 export class AppError extends Error {
   public readonly statusCode: number;
@@ -14,23 +15,29 @@ export class AppError extends Error {
 }
 
 export function notFoundHandler(req: Request, _res: Response, next: NextFunction): void {
-  next(new AppError(`Route not found: ${req.method} ${req.originalUrl}`, 404, 'NOT_FOUND'));
+  const safeUrl = redactSensitiveString(req.originalUrl);
+  next(new AppError(`Route not found: ${req.method} ${safeUrl}`, 404, 'NOT_FOUND'));
 }
 
 export function errorHandler(
-  err: Error,
+  err: Error & { status?: number; type?: string },
   _req: Request,
   res: Response,
   _next: NextFunction
 ): void {
   const isAppError = err instanceof AppError;
-  const statusCode = isAppError ? err.statusCode : 500;
-  const code = isAppError ? err.code : 'INTERNAL_ERROR';
+  const isMalformedJson =
+    err instanceof SyntaxError && (err.status === 400 || err.type === 'entity.parse.failed');
+  const statusCode = isAppError ? err.statusCode : isMalformedJson ? 400 : 500;
+  const code = isAppError ? err.code : isMalformedJson ? 'INVALID_JSON_PAYLOAD' : 'INTERNAL_ERROR';
+  const safeMessage = redactErrorMessage(err) ?? 'An unexpected error occurred';
   const message =
-    isAppError || !env.isProduction ? err.message : 'An unexpected error occurred';
+    isAppError || isMalformedJson || !env.isProduction
+      ? safeMessage
+      : 'An unexpected error occurred';
 
   if (statusCode >= 500 && !env.isTest) {
-    console.error('[error]', err);
+    console.error(`[error] ${code}: ${safeMessage}`);
   }
 
   res.status(statusCode).json({

@@ -1,3 +1,10 @@
+const rawApiBaseUrl = import.meta.env.VITE_API_BASE_URL;
+
 export const frontendEnv = {
-  apiBaseUrl: import.meta.env.VITE_API_BASE_URL || 'http://localhost:4000',
+  apiBaseUrl:
+    rawApiBaseUrl === undefined
+      ? 'http://localhost:4000'
+      : rawApiBaseUrl === '/'
+        ? ''
+        : rawApiBaseUrl.replace(/\/+$/, ''),
 } as const;

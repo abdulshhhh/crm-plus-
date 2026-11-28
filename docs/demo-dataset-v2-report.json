@@ -1,0 +1,546 @@
+{
+  "mode": "OFFLINE_PLAN",
+  "marker": "COMPLYANCE_DEMO_SEED_V2",
+  "generatedAt": "2026-11-28T13:43:47.297Z",
+  "correlationId": "154a6469-4a46-4c52-8c87-cace5c03fe06",
+  "preservedLiveRecords": {
+    "customerName": "Complyance Demo Technologies",
+    "crmAccountId": "8626000000266001",
+    "crmContactId": "8626000000267001",
+    "crmDealId": "8626000000268001",
+    "crmProductCode": "COMPLY-DEMO-ERP-001",
+    "zohoContactId": "12406000000009002",
+    "zohoItemId": "12406000000006149",
+    "zohoSalesOrderId": "12406000000006171",
+    "zohoSalesOrderNumber": "SO-00001",
+    "zohoSigningInvoiceId": "12406000000006180",
+    "zohoSigningInvoiceNumber": "INV-000001",
+    "zohoPaymentId": "12406000000006195"
+  },
+  "counts": {
+    "preservedCustomers": 1,
+    "v2FictionalCustomers": 15,
+    "totalCustomersRepresented": 16,
+    "v2Products": 2,
+    "preservedDeals": 1,
+    "v2Deals": 20,
+    "totalDealsRepresented": 21,
+    "scenariosCovered": 20
+  },
+  "scenarios": [
+    {
+      "scenarioNumber": 1,
+      "scenarioCode": "S01_CLOSED_WON_NO_SO",
+      "scenarioName": "Closed Won deal with no Sales Order yet",
+      "executionTrack": "CRM_FIXTURE_AND_BOOKS_WORKFLOW",
+      "isSimulatedLocalScenario": false,
+      "dealKey": "deal-v2-01",
+      "dealName": "Crescent Dune ERP Core — Phase 1 [S01]",
+      "customerName": "Crescent Dune Logistics LLC",
+      "crmDealId": null,
+      "expectedBehavior": "CRM Closed Won deal staged with Integration_Status=pending; 0 Sales Orders until sync runs.",
+      "booksWorkflowPlan": "CRM fixture only; pending salesOrderSyncService execution."
+    },
+    {
+      "scenarioNumber": 2,
+      "scenarioCode": "S02_CLOSED_WON_WITH_SO",
+      "scenarioName": "Closed Won deal with Sales Order created",
+      "executionTrack": "CRM_FIXTURE_AND_BOOKS_WORKFLOW",
+      "isSimulatedLocalScenario": false,
+      "dealKey": "deal-v2-02",
+      "dealName": "Palm Horizon POS Rollout [S02]",
+      "customerName": "Palm Horizon Retail Group",
+      "crmDealId": null,
+      "expectedBehavior": "Sales Order created in Zoho Books; milestones persisted; 0% invoiced, Integration_Status=synced.",
+      "booksWorkflowPlan": "Requires customerSyncService + salesOrderSyncService."
+    },
+    {
+      "scenarioNumber": 3,
+      "scenarioCode": "S03_SIGNING_INVOICE_CREATED",
+      "scenarioName": "Signing invoice created",
+      "executionTrack": "CRM_FIXTURE_AND_BOOKS_WORKFLOW",
+      "isSimulatedLocalScenario": false,
+      "dealKey": "deal-v2-03",
+      "dealName": "Albatross Maritime Finance Suite [S03]",
+      "customerName": "Albatross Maritime Services FZCO",
+      "crmDealId": null,
+      "expectedBehavior": "Signing 50% milestone invoice issued; Go-live & Final remain scheduled OutboxEvents.",
+      "booksWorkflowPlan": "Requires SO sync + milestoneInvoiceService(SIGNING)."
+    },
+    {
+      "scenarioNumber": 4,
+      "scenarioCode": "S04_PARTIALLY_INVOICED_DEAL",
+      "scenarioName": "Partially invoiced deal",
+      "executionTrack": "CRM_FIXTURE_AND_BOOKS_WORKFLOW",
+      "isSimulatedLocalScenario": false,
+      "dealKey": "deal-v2-04",
+      "dealName": "Oasis Grid Procurement ERP [S04]",
+      "customerName": "Oasis Grid Infrastructure PJSC",
+      "crmDealId": null,
+      "expectedBehavior": "Invoiced_Percentage = 50.00%, Uninvoiced_Amount = 50% of SO total.",
+      "booksWorkflowPlan": "Requires SO sync + Signing invoice."
+    },
+    {
+      "scenarioNumber": 5,
+      "scenarioCode": "S05_FULLY_INVOICED_DEAL",
+      "scenarioName": "Fully invoiced deal",
+      "executionTrack": "WEBHOOK_AND_SIMULATED_VERIFICATION",
+      "isSimulatedLocalScenario": true,
+      "dealKey": "deal-v2-05",
+      "dealName": "Falcon Crest Billing Modernization [S05]",
+      "customerName": "Falcon Crest Healthcare Solutions",
+      "crmDealId": null,
+      "expectedBehavior": "All 3 milestones (50/30/20) invoiced -> Invoiced_Percentage = 100.00%, Uninvoiced_Amount = 0.00.",
+      "booksWorkflowPlan": "Simulated multi-milestone full invoicing schedule."
+    },
+    {
+      "scenarioNumber": 6,
+      "scenarioCode": "S06_PARTIALLY_PAID_INVOICE",
+      "scenarioName": "Partially paid invoice",
+      "executionTrack": "PRESERVED_LIVE_DEMO",
+      "isSimulatedLocalScenario": false,
+      "dealKey": "deal-v2-06",
+      "dealName": "Red Sand Treasury ERP [S06]",
+      "customerName": "Red Sand Hospitality Holdings",
+      "crmDealId": null,
+      "expectedBehavior": "AED 20,000 collected against AED 63,000 signing invoice -> PARTIALLY_PAID, balance 43,000.00 (15.87%).",
+      "booksWorkflowPlan": "Already verified live on Preserved Deal 8626000000268001 / INV-000001 / PAY-1 (12406000000006195)."
+    },
+    {
+      "scenarioNumber": 7,
+      "scenarioCode": "S07_FULLY_PAID_INVOICE",
+      "scenarioName": "Fully paid invoice",
+      "executionTrack": "CRM_FIXTURE_AND_BOOKS_WORKFLOW",
+      "isSimulatedLocalScenario": false,
+      "dealKey": "deal-v2-07",
+      "dealName": "Cedar Peak Analytics Platform [S07]",
+      "customerName": "Cedar Peak FinTech Advisors",
+      "crmDealId": null,
+      "expectedBehavior": "Signing invoice paid in full -> Invoice.status = PAID, balanceDue = 0.00, Milestone = PAID.",
+      "booksWorkflowPlan": "Requires SO + Signing invoice + full payment."
+    },
+    {
+      "scenarioNumber": 8,
+      "scenarioCode": "S08_MULTIPLE_INVOICES_ONE_DEAL",
+      "scenarioName": "Multiple invoices against one deal",
+      "executionTrack": "WEBHOOK_AND_SIMULATED_VERIFICATION",
+      "isSimulatedLocalScenario": true,
+      "dealKey": "deal-v2-08",
+      "dealName": "Pearl Harbor Plant Automation [S08]",
+      "customerName": "Pearl Harbor Manufacturing Co",
+      "crmDealId": null,
+      "expectedBehavior": "Two invoices (Signing 50% + Go-live 30%) active under one SO -> 80.00% invoiced, Final 20% pending.",
+      "booksWorkflowPlan": "Simulated multi-invoice deal graph."
+    },
+    {
+      "scenarioNumber": 9,
+      "scenarioCode": "S09_OVERDUE_INVOICE",
+      "scenarioName": "Overdue invoice across aging buckets",
+      "executionTrack": "WEBHOOK_AND_SIMULATED_VERIFICATION",
+      "isSimulatedLocalScenario": true,
+      "dealKey": "deal-v2-09",
+      "dealName": "Skyline PropTech Ledger [S09]",
+      "customerName": "Skyline PropTech Operations",
+      "crmDealId": null,
+      "expectedBehavior": "Unpaid overdue invoice balances enter exact 1-30 / 31-60 / 61-90 / 90+ aging buckets & Overdue_Amount.",
+      "booksWorkflowPlan": "Simulated past-due invoice aging test."
+    },
+    {
+      "scenarioNumber": 10,
+      "scenarioCode": "S10_UPCOMING_MILESTONE_INVOICE",
+      "scenarioName": "Upcoming milestone invoice",
+      "executionTrack": "CRM_FIXTURE_AND_BOOKS_WORKFLOW",
+      "isSimulatedLocalScenario": false,
+      "dealKey": "deal-v2-10",
+      "dealName": "Mirage Cloud OSS Integration [S10]",
+      "customerName": "Mirage Cloud Telecom LLC",
+      "crmDealId": null,
+      "expectedBehavior": "Go-live (2027-03-01) and Final (2027-05-30) stored in OutboxEvent; early execution returns BLOCKED_NOT_DUE.",
+      "booksWorkflowPlan": "Persistent DB OutboxEvent schedule verified via processDueScheduledInvoices."
+    },
+    {
+      "scenarioNumber": 11,
+      "scenarioCode": "S11_VOIDED_INVOICE",
+      "scenarioName": "Voided invoice",
+      "executionTrack": "WEBHOOK_AND_SIMULATED_VERIFICATION",
+      "isSimulatedLocalScenario": true,
+      "dealKey": "deal-v2-11",
+      "dealName": "Amber Freight Customs EDI [S11]",
+      "customerName": "Amber Freight & Customs FZ-LLC",
+      "crmDealId": null,
+      "expectedBehavior": "Voided invoice sets InvoiceStatus.VOID, Milestone=VOID, excluded from totalInvoiced & collections aging.",
+      "booksWorkflowPlan": "Verified via Books webhook / reverseSyncService & aging unit suite."
+    },
+    {
+      "scenarioNumber": 12,
+      "scenarioCode": "S12_DELETED_INVOICE",
+      "scenarioName": "Deleted invoice",
+      "executionTrack": "WEBHOOK_AND_SIMULATED_VERIFICATION",
+      "isSimulatedLocalScenario": true,
+      "dealKey": "deal-v2-12",
+      "dealName": "Northstar Warehouse WMS [S12]",
+      "customerName": "Northstar Cold Chain Partners",
+      "crmDealId": null,
+      "expectedBehavior": "404 / code 1002 sets InvoiceStatus.DELETED; delayed non-delete webhooks cannot resurrect deleted invoice.",
+      "booksWorkflowPlan": "Verified via reverseSyncService delete & non-resurrection tests."
+    },
+    {
+      "scenarioNumber": 13,
+      "scenarioCode": "S13_AMBIGUOUS_CUSTOMER_MATCH",
+      "scenarioName": "Ambiguous customer match requiring manual resolution",
+      "executionTrack": "CRM_FIXTURE_MANUAL_EXCEPTION",
+      "isSimulatedLocalScenario": true,
+      "dealKey": "deal-v2-13",
+      "dealName": "Emerald Energy Duplicate Name Check [S13]",
+      "customerName": "Emerald Energy Engineering",
+      "crmDealId": null,
+      "expectedBehavior": "Multiple Books contact candidates force CustomerMatchStatus.AMBIGUOUS + persisted CustomerMatchCandidate rows; no auto-create.",
+      "booksWorkflowPlan": "Verified via customerSyncService ambiguity workflow."
+    },
+    {
+      "scenarioNumber": 14,
+      "scenarioCode": "S14_UNMAPPED_PRODUCT",
+      "scenarioName": "Unmapped CRM product requiring manual mapping",
+      "executionTrack": "CRM_FIXTURE_MANUAL_EXCEPTION",
+      "isSimulatedLocalScenario": true,
+      "dealKey": "deal-v2-14",
+      "dealName": "Gulf Meridian Legacy Migration [S14]",
+      "customerName": "Gulf Meridian Aviation Supply",
+      "crmDealId": null,
+      "expectedBehavior": "Deal linked to unmapped COMPLY-UNMAPPED-V2-014 is blocked cleanly without guessing a Books Item.",
+      "booksWorkflowPlan": "Rejected before Books Sales Order POST with BLOCKED_UNMAPPED_ITEM."
+    },
+    {
+      "scenarioNumber": 15,
+      "scenarioCode": "S15_FAILED_SYNC_MANUAL_RETRY",
+      "scenarioName": "Failed synchronization requiring manual retry",
+      "executionTrack": "WEBHOOK_AND_SIMULATED_VERIFICATION",
+      "isSimulatedLocalScenario": true,
+      "dealKey": "deal-v2-15",
+      "dealName": "Silverline Terminal Dispatch [S15]",
+      "customerName": "Silverline Ports & Terminals",
+      "crmDealId": null,
+      "expectedBehavior": "Failed IntegrationEvent exposes sanitized error and authorized POST /api/finance/events/:id/retry.",
+      "booksWorkflowPlan": "Verified via dashboardService retry & reverseSync recovery."
+    },
+    {
+      "scenarioNumber": 16,
+      "scenarioCode": "S16_DUPLICATE_CLOSED_WON_EVENT",
+      "scenarioName": "Duplicate Closed Won event",
+      "executionTrack": "WEBHOOK_AND_SIMULATED_VERIFICATION",
+      "isSimulatedLocalScenario": true,
+      "dealKey": "deal-v2-16",
+      "dealName": "Crescent Dune Phase 2 Idempotency [S16]",
+      "customerName": "Crescent Dune Logistics LLC",
+      "crmDealId": null,
+      "expectedBehavior": "Concurrent or repeat Closed Won runs acquire pg_advisory_xact_lock + Outbox lease and create at most 1 SO.",
+      "booksWorkflowPlan": "Verified via salesOrderSync concurrency & duplicate webhook deduplication."
+    },
+    {
+      "scenarioNumber": 17,
+      "scenarioCode": "S17_OUT_OF_ORDER_EVENT",
+      "scenarioName": "Out-of-order event",
+      "executionTrack": "WEBHOOK_AND_SIMULATED_VERIFICATION",
+      "isSimulatedLocalScenario": true,
+      "dealKey": "deal-v2-17",
+      "dealName": "Palm Horizon Out-of-Order Sync [S17]",
+      "customerName": "Palm Horizon Retail Group",
+      "crmDealId": null,
+      "expectedBehavior": "Stale older webhooks marked STALE_EVENT without state regression; payment-before-invoice auto-fetches missing invoice.",
+      "booksWorkflowPlan": "Verified via reverseSyncService stale & out-of-order tests."
+    },
+    {
+      "scenarioNumber": 18,
+      "scenarioCode": "S18_PAYMENT_ACROSS_MULTIPLE_INVOICES",
+      "scenarioName": "Payment allocated across multiple invoices (incl. cross-deal)",
+      "executionTrack": "WEBHOOK_AND_SIMULATED_VERIFICATION",
+      "isSimulatedLocalScenario": true,
+      "dealKey": "deal-v2-18",
+      "dealName": "Albatross Cross-Invoice Treasury [S18]",
+      "customerName": "Albatross Maritime Services FZCO",
+      "crmDealId": null,
+      "expectedBehavior": "Single Zoho Payment allocated across two invoices (or two deals) splits PaymentAllocation accurately with zero double-counting.",
+      "booksWorkflowPlan": "Verified via PaymentAllocation per-deal metric & aging math."
+    },
+    {
+      "scenarioNumber": 19,
+      "scenarioCode": "S19_PAYMENT_REVERSAL_OR_UNAPPLIED",
+      "scenarioName": "Payment reversal or unapplied payment",
+      "executionTrack": "WEBHOOK_AND_SIMULATED_VERIFICATION",
+      "isSimulatedLocalScenario": true,
+      "dealKey": "deal-v2-19",
+      "dealName": "Oasis Grid Payment Reversal [S19]",
+      "customerName": "Oasis Grid Infrastructure PJSC",
+      "crmDealId": null,
+      "expectedBehavior": "Voided/deleted/unapplied payment reverses allocation, sets VOID/UNAPPLIED, restores invoice balanceDue & CRM metrics.",
+      "booksWorkflowPlan": "Verified via reverseSyncService reversal & unapply tests."
+    },
+    {
+      "scenarioNumber": 20,
+      "scenarioCode": "S20_HEALTHY_FULLY_SYNCHRONIZED_DEAL",
+      "scenarioName": "Healthy fully synchronized deal",
+      "executionTrack": "WEBHOOK_AND_SIMULATED_VERIFICATION",
+      "isSimulatedLocalScenario": true,
+      "dealKey": "deal-v2-20",
+      "dealName": "Falcon Crest Full-Cycle Settlement [S20]",
+      "customerName": "Falcon Crest Healthcare Solutions",
+      "crmDealId": null,
+      "expectedBehavior": "SO open, 100% invoiced across 3 milestones, 100% collected, 0.00 unpaid/overdue, Integration_Status=synced.",
+      "booksWorkflowPlan": "Verified via end-to-end financial graph & CRM metrics check."
+    }
+  ],
+  "operations": [
+    {
+      "entityKind": "PreservedLiveDemo",
+      "fixtureKey": "preserved-demo-8626000000268001",
+      "action": "PRESERVED",
+      "crmId": "8626000000268001",
+      "details": "Preserved existing live demo Account (8626000000266001), Deal (8626000000268001), SO-00001 (12406000000006171), INV-000001 (12406000000006180), PAY-1 (12406000000006195) untouched."
+    },
+    {
+      "entityKind": "Account",
+      "fixtureKey": "cust-v2-01",
+      "action": "CREATE",
+      "crmId": null,
+      "details": "Offline dry-run plan for Crescent Dune Logistics LLC"
+    },
+    {
+      "entityKind": "Account",
+      "fixtureKey": "cust-v2-02",
+      "action": "CREATE",
+      "crmId": null,
+      "details": "Offline dry-run plan for Palm Horizon Retail Group"
+    },
+    {
+      "entityKind": "Account",
+      "fixtureKey": "cust-v2-03",
+      "action": "CREATE",
+      "crmId": null,
+      "details": "Offline dry-run plan for Albatross Maritime Services FZCO"
+    },
+    {
+      "entityKind": "Account",
+      "fixtureKey": "cust-v2-04",
+      "action": "CREATE",
+      "crmId": null,
+      "details": "Offline dry-run plan for Oasis Grid Infrastructure PJSC"
+    },
+    {
+      "entityKind": "Account",
+      "fixtureKey": "cust-v2-05",
+      "action": "CREATE",
+      "crmId": null,
+      "details": "Offline dry-run plan for Falcon Crest Healthcare Solutions"
+    },
+    {
+      "entityKind": "Account",
+      "fixtureKey": "cust-v2-06",
+      "action": "CREATE",
+      "crmId": null,
+      "details": "Offline dry-run plan for Red Sand Hospitality Holdings"
+    },
+    {
+      "entityKind": "Account",
+      "fixtureKey": "cust-v2-07",
+      "action": "CREATE",
+      "crmId": null,
+      "details": "Offline dry-run plan for Cedar Peak FinTech Advisors"
+    },
+    {
+      "entityKind": "Account",
+      "fixtureKey": "cust-v2-08",
+      "action": "CREATE",
+      "crmId": null,
+      "details": "Offline dry-run plan for Pearl Harbor Manufacturing Co"
+    },
+    {
+      "entityKind": "Account",
+      "fixtureKey": "cust-v2-09",
+      "action": "CREATE",
+      "crmId": null,
+      "details": "Offline dry-run plan for Skyline PropTech Operations"
+    },
+    {
+      "entityKind": "Account",
+      "fixtureKey": "cust-v2-10",
+      "action": "CREATE",
+      "crmId": null,
+      "details": "Offline dry-run plan for Mirage Cloud Telecom LLC"
+    },
+    {
+      "entityKind": "Account",
+      "fixtureKey": "cust-v2-11",
+      "action": "CREATE",
+      "crmId": null,
+      "details": "Offline dry-run plan for Amber Freight & Customs FZ-LLC"
+    },
+    {
+      "entityKind": "Account",
+      "fixtureKey": "cust-v2-12",
+      "action": "CREATE",
+      "crmId": null,
+      "details": "Offline dry-run plan for Northstar Cold Chain Partners"
+    },
+    {
+      "entityKind": "Account",
+      "fixtureKey": "cust-v2-13",
+      "action": "CREATE",
+      "crmId": null,
+      "details": "Offline dry-run plan for Emerald Energy Engineering"
+    },
+    {
+      "entityKind": "Account",
+      "fixtureKey": "cust-v2-14",
+      "action": "CREATE",
+      "crmId": null,
+      "details": "Offline dry-run plan for Gulf Meridian Aviation Supply"
+    },
+    {
+      "entityKind": "Account",
+      "fixtureKey": "cust-v2-15",
+      "action": "CREATE",
+      "crmId": null,
+      "details": "Offline dry-run plan for Silverline Ports & Terminals"
+    },
+    {
+      "entityKind": "Deal",
+      "fixtureKey": "deal-v2-01",
+      "action": "CREATE",
+      "crmId": null,
+      "details": "[S01_CLOSED_WON_NO_SO] Crescent Dune ERP Core — Phase 1 [S01] (80000 AED)"
+    },
+    {
+      "entityKind": "Deal",
+      "fixtureKey": "deal-v2-02",
+      "action": "CREATE",
+      "crmId": null,
+      "details": "[S02_CLOSED_WON_WITH_SO] Palm Horizon POS Rollout [S02] (100000 AED)"
+    },
+    {
+      "entityKind": "Deal",
+      "fixtureKey": "deal-v2-03",
+      "action": "CREATE",
+      "crmId": null,
+      "details": "[S03_SIGNING_INVOICE_CREATED] Albatross Maritime Finance Suite [S03] (120000 AED)"
+    },
+    {
+      "entityKind": "Deal",
+      "fixtureKey": "deal-v2-04",
+      "action": "CREATE",
+      "crmId": null,
+      "details": "[S04_PARTIALLY_INVOICED_DEAL] Oasis Grid Procurement ERP [S04] (200000 AED)"
+    },
+    {
+      "entityKind": "Deal",
+      "fixtureKey": "deal-v2-05",
+      "action": "SIMULATED_ONLY_PLAN",
+      "crmId": null,
+      "details": "[S05_FULLY_INVOICED_DEAL] Falcon Crest Billing Modernization [S05] (150000 AED)"
+    },
+    {
+      "entityKind": "Deal",
+      "fixtureKey": "deal-v2-06",
+      "action": "CREATE",
+      "crmId": null,
+      "details": "[S06_PARTIALLY_PAID_INVOICE] Red Sand Treasury ERP [S06] (120000 AED)"
+    },
+    {
+      "entityKind": "Deal",
+      "fixtureKey": "deal-v2-07",
+      "action": "CREATE",
+      "crmId": null,
+      "details": "[S07_FULLY_PAID_INVOICE] Cedar Peak Analytics Platform [S07] (90000 AED)"
+    },
+    {
+      "entityKind": "Deal",
+      "fixtureKey": "deal-v2-08",
+      "action": "SIMULATED_ONLY_PLAN",
+      "crmId": null,
+      "details": "[S08_MULTIPLE_INVOICES_ONE_DEAL] Pearl Harbor Plant Automation [S08] (100000 AED)"
+    },
+    {
+      "entityKind": "Deal",
+      "fixtureKey": "deal-v2-09",
+      "action": "SIMULATED_ONLY_PLAN",
+      "crmId": null,
+      "details": "[S09_OVERDUE_INVOICE] Skyline PropTech Ledger [S09] (110000 AED)"
+    },
+    {
+      "entityKind": "Deal",
+      "fixtureKey": "deal-v2-10",
+      "action": "CREATE",
+      "crmId": null,
+      "details": "[S10_UPCOMING_MILESTONE_INVOICE] Mirage Cloud OSS Integration [S10] (140000 AED)"
+    },
+    {
+      "entityKind": "Deal",
+      "fixtureKey": "deal-v2-11",
+      "action": "SIMULATED_ONLY_PLAN",
+      "crmId": null,
+      "details": "[S11_VOIDED_INVOICE] Amber Freight Customs EDI [S11] (75000 AED)"
+    },
+    {
+      "entityKind": "Deal",
+      "fixtureKey": "deal-v2-12",
+      "action": "SIMULATED_ONLY_PLAN",
+      "crmId": null,
+      "details": "[S12_DELETED_INVOICE] Northstar Warehouse WMS [S12] (85000 AED)"
+    },
+    {
+      "entityKind": "Deal",
+      "fixtureKey": "deal-v2-13",
+      "action": "SIMULATED_ONLY_PLAN",
+      "crmId": null,
+      "details": "[S13_AMBIGUOUS_CUSTOMER_MATCH] Emerald Energy Duplicate Name Check [S13] (95000 AED)"
+    },
+    {
+      "entityKind": "Deal",
+      "fixtureKey": "deal-v2-14",
+      "action": "SIMULATED_ONLY_PLAN",
+      "crmId": null,
+      "details": "[S14_UNMAPPED_PRODUCT] Gulf Meridian Legacy Migration [S14] (45000 AED)"
+    },
+    {
+      "entityKind": "Deal",
+      "fixtureKey": "deal-v2-15",
+      "action": "SIMULATED_ONLY_PLAN",
+      "crmId": null,
+      "details": "[S15_FAILED_SYNC_MANUAL_RETRY] Silverline Terminal Dispatch [S15] (130000 AED)"
+    },
+    {
+      "entityKind": "Deal",
+      "fixtureKey": "deal-v2-16",
+      "action": "SIMULATED_ONLY_PLAN",
+      "crmId": null,
+      "details": "[S16_DUPLICATE_CLOSED_WON_EVENT] Crescent Dune Phase 2 Idempotency [S16] (60000 AED)"
+    },
+    {
+      "entityKind": "Deal",
+      "fixtureKey": "deal-v2-17",
+      "action": "SIMULATED_ONLY_PLAN",
+      "crmId": null,
+      "details": "[S17_OUT_OF_ORDER_EVENT] Palm Horizon Out-of-Order Sync [S17] (70000 AED)"
+    },
+    {
+      "entityKind": "Deal",
+      "fixtureKey": "deal-v2-18",
+      "action": "SIMULATED_ONLY_PLAN",
+      "crmId": null,
+      "details": "[S18_PAYMENT_ACROSS_MULTIPLE_INVOICES] Albatross Cross-Invoice Treasury [S18] (160000 AED)"
+    },
+    {
+      "entityKind": "Deal",
+      "fixtureKey": "deal-v2-19",
+      "action": "SIMULATED_ONLY_PLAN",
+      "crmId": null,
+      "details": "[S19_PAYMENT_REVERSAL_OR_UNAPPLIED] Oasis Grid Payment Reversal [S19] (115000 AED)"
+    },
+    {
+      "entityKind": "Deal",
+      "fixtureKey": "deal-v2-20",
+      "action": "SIMULATED_ONLY_PLAN",
+      "crmId": null,
+      "details": "[S20_HEALTHY_FULLY_SYNCHRONIZED_DEAL] Falcon Crest Full-Cycle Settlement [S20] (180000 AED)"
+    }
+  ]
+}

@@ -7,6 +7,499 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
-// Foundational schema initialized.
-// Domain models for CRM events, Zoho OAuth tokens, sync jobs, invoices,
-// and payments will be added in upcoming tasks.
+// ============================================================================
+// Enums
+// ============================================================================
+
+enum CustomerMatchStatus {
+  UNMATCHED
+  MATCHED
+  AMBIGUOUS
+  MANUALLY_RESOLVED
+  SYNC_FAILED
+}
+
+enum DealIntegrationStatus {
+  PENDING
+  IN_PROGRESS
+  SYNCED
+  PARTIAL
+  FAILED
+  ON_HOLD
+}
+
+enum MilestoneType {
+  SIGNING
+  GO_LIVE
+  FINAL
+  CUSTOM
+}
+
+enum MilestoneTriggerStatus {
+  PENDING
+  READY
+  TRIGGERED
+  SKIPPED
+  FAILED
+}
+
+enum MilestoneInvoiceStatus {
+  NOT_INVOICED
+  INVOICING
+  INVOICED
+  PARTIALLY_PAID
+  PAID
+  VOID
+  FAILED
+}
+
+enum SalesOrderStatus {
+  DRAFT
+  CONFIRMED
+  OPEN
+  INVOICED
+  CLOSED
+  VOID
+  FAILED
+}
+
+enum InvoiceStatus {
+  DRAFT
+  SENT
+  UNPAID
+  OVERDUE
+  PARTIALLY_PAID
+  PAID
+  VOID
+  DELETED
+  FAILED
+}
+
+enum PaymentStatus {
+  RECORDED
+  PARTIALLY_ALLOCATED
+  ALLOCATED
+  UNAPPLIED
+  VOID
+  FAILED
+}
+
+enum OAuthProvider {
+  CRM
+  ZOHO_BOOKS
+}
+
+enum OAuthConnectionStatus {
+  ACTIVE
+  EXPIRED
+  REVOKED
+  ERROR
+}
+
+enum EventSource {
+  CRM
+  ZOHO_BOOKS
+  SYSTEM
+}
+
+enum IntegrationEventStatus {
+  RECEIVED
+  PROCESSING
+  PROCESSED
+  FAILED
+  IGNORED
+}
+
+enum OutboxEventStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+  DEAD_LETTER
+}
+
+enum TaxMode {
+  NATIVE_UAE_VAT
+  DEMO_SIMULATED_VAT
+}
+
+enum MatchCandidateStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  SUPERSEDED
+}
+
+// ============================================================================
+// Core Domain Models
+// ============================================================================
+
+model Customer {
+  id                 String                   @id @default(cuid())
+  name               String
+  email              String?
+  phone              String?
+  companyName        String?
+  crmCustomerId      String?                  @unique
+  zohoContactId      String?                  @unique
+  taxId              String?
+  currency           String                   @default("AED") @db.VarChar(3)
+  matchingStatus     CustomerMatchStatus      @default(UNMATCHED)
+  matchedAt          DateTime?
+  matchFailureReason String?
+  createdAt          DateTime                 @default(now())
+  updatedAt          DateTime                 @updatedAt
+
+  deals           Deal[]
+  payments        Payment[]
+  matchCandidates CustomerMatchCandidate[]
+
+  @@index([matchingStatus])
+  @@index([taxId])
+  @@index([email])
+}
+
+model CustomerMatchCandidate {
+  id                     String               @id @default(cuid())
+  customerId             String
+  candidateZohoContactId String
+  candidateName          String
+  candidateEmail         String?
+  candidateTaxId         String?
+  matchScore             Decimal              @db.Decimal(5, 2)
+  matchReason            String
+  status                 MatchCandidateStatus @default(PENDING)
+  resolvedBy             String?
+  resolvedAt             DateTime?
+  resolutionNotes        String?
+  createdAt              DateTime             @default(now())
+  updatedAt              DateTime             @updatedAt
+
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Restrict)
+
+  @@unique([customerId, candidateZohoContactId])
+  @@index([customerId, status])
+  @@index([candidateZohoContactId])
+  @@index([status])
+}
+
+model Deal {
+  id                String                @id @default(cuid())
+  crmDealId         String                @unique
+  customerId        String
+  title             String
+  dealValue          Decimal               @db.Decimal(18, 2)
+  vatRate            Decimal               @default(5.00) @db.Decimal(5, 2)
+  vatAmount          Decimal               @db.Decimal(18, 2)
+  simulatedVatAmount Decimal               @default(0.00) @db.Decimal(18, 2)
+  totalAmount        Decimal               @db.Decimal(18, 2)
+  taxMode            TaxMode               @default(NATIVE_UAE_VAT)
+  currency           String                @default("AED") @db.VarChar(3)
+  stage             String
+  goLiveDate        DateTime?
+  closedWonAt       DateTime?
+  integrationStatus DealIntegrationStatus @default(PENDING)
+  idempotencyKey    String                @unique
+  lastError         String?
+  createdAt         DateTime              @default(now())
+  updatedAt         DateTime              @updatedAt
+
+  customer     Customer      @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  dealProducts DealProduct[]
+  salesOrders  SalesOrder[]
+  milestones   Milestone[]
+  apiLogs      ApiLog[]
+
+  @@index([customerId])
+  @@index([integrationStatus])
+  @@index([stage])
+  @@index([goLiveDate])
+}
+
+model ProductMapping {
+  id               String   @id @default(cuid())
+  crmProductId     String   @unique
+  crmProductName   String?
+  zohoItemId       String   @unique
+  zohoItemName     String?
+  defaultUnitPrice Decimal? @db.Decimal(18, 2)
+  currency         String   @default("AED") @db.VarChar(3)
+  isActive         Boolean  @default(true)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  dealProducts DealProduct[]
+
+  @@index([isActive])
+}
+
+model DealProduct {
+  id               String   @id @default(cuid())
+  dealId           String
+  productMappingId String?
+  crmLineItemId    String?
+  crmProductId     String
+  productName      String
+  quantity         Decimal  @db.Decimal(18, 4)
+  unitPrice        Decimal  @db.Decimal(18, 2)
+  taxRate          Decimal  @default(5.00) @db.Decimal(5, 2)
+  lineSubtotal       Decimal  @db.Decimal(18, 2)
+  lineTaxAmount      Decimal  @db.Decimal(18, 2)
+  simulatedVatAmount Decimal  @default(0.00) @db.Decimal(18, 2)
+  lineTotal          Decimal  @db.Decimal(18, 2)
+  currency           String   @default("AED") @db.VarChar(3)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  deal           Deal            @relation(fields: [dealId], references: [id], onDelete: Restrict)
+  productMapping ProductMapping? @relation(fields: [productMappingId], references: [id], onDelete: Restrict)
+
+  @@unique([dealId, crmLineItemId])
+  @@index([dealId])
+  @@index([productMappingId])
+  @@index([crmProductId])
+}
+
+model SalesOrder {
+  id                   String           @id @default(cuid())
+  zohoSalesOrderId     String?          @unique
+  zohoSalesOrderNumber String?
+  dealId               String
+  subtotalAmount     Decimal          @db.Decimal(18, 2)
+  taxAmount          Decimal          @db.Decimal(18, 2)
+  simulatedVatAmount Decimal          @default(0.00) @db.Decimal(18, 2)
+  totalAmount        Decimal          @db.Decimal(18, 2)
+  taxMode            TaxMode          @default(NATIVE_UAE_VAT)
+  currency           String           @default("AED") @db.VarChar(3)
+  status               SalesOrderStatus @default(DRAFT)
+  idempotencyKey       String           @unique
+  lastError            String?
+  syncedAt             DateTime?
+  createdAt            DateTime         @default(now())
+  updatedAt            DateTime         @updatedAt
+
+  deal     Deal      @relation(fields: [dealId], references: [id], onDelete: Restrict)
+  invoices Invoice[]
+
+  @@index([dealId])
+  @@index([status])
+}
+
+model Milestone {
+  id                 String                 @id @default(cuid())
+  dealId             String
+  milestoneType      MilestoneType
+  label              String?
+  sequenceOrder      Int
+  percentage         Decimal                @db.Decimal(5, 2)
+  subtotalAmount     Decimal                @db.Decimal(18, 2)
+  taxAmount          Decimal                @db.Decimal(18, 2)
+  simulatedVatAmount Decimal                @default(0.00) @db.Decimal(18, 2)
+  amount             Decimal                @db.Decimal(18, 2)
+  taxMode            TaxMode                @default(NATIVE_UAE_VAT)
+  currency           String                 @default("AED") @db.VarChar(3)
+  dueDaysAfterGoLive Int?
+  dueDate            DateTime?
+  triggerStatus      MilestoneTriggerStatus @default(PENDING)
+  triggeredAt        DateTime?
+  invoiceStatus      MilestoneInvoiceStatus @default(NOT_INVOICED)
+  idempotencyKey     String                 @unique
+  lastError          String?
+  createdAt          DateTime               @default(now())
+  updatedAt          DateTime               @updatedAt
+
+  deal     Deal      @relation(fields: [dealId], references: [id], onDelete: Restrict)
+  invoices Invoice[]
+
+  @@unique([dealId, sequenceOrder])
+  @@index([dealId])
+  @@index([milestoneType])
+  @@index([triggerStatus])
+  @@index([invoiceStatus])
+  @@index([dueDate])
+}
+
+model Invoice {
+  id                String        @id @default(cuid())
+  zohoInvoiceId     String?       @unique
+  zohoInvoiceNumber String?
+  salesOrderId      String?
+  milestoneId       String?
+  subtotalAmount     Decimal       @db.Decimal(18, 2)
+  taxAmount          Decimal       @db.Decimal(18, 2)
+  simulatedVatAmount Decimal       @default(0.00) @db.Decimal(18, 2)
+  amount             Decimal       @db.Decimal(18, 2)
+  balanceDue         Decimal       @db.Decimal(18, 2)
+  taxMode            TaxMode       @default(NATIVE_UAE_VAT)
+  currency           String        @default("AED") @db.VarChar(3)
+  issuedAt          DateTime?
+  dueDate           DateTime?
+  status            InvoiceStatus @default(DRAFT)
+  voidedAt          DateTime?
+  voidReason        String?
+  deletedAt         DateTime?
+  deletedReason     String?
+  idempotencyKey    String        @unique
+  lastError         String?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  salesOrder         SalesOrder?         @relation(fields: [salesOrderId], references: [id], onDelete: Restrict)
+  milestone          Milestone?          @relation(fields: [milestoneId], references: [id], onDelete: Restrict)
+  paymentAllocations PaymentAllocation[]
+
+  @@index([salesOrderId])
+  @@index([milestoneId])
+  @@index([status])
+  @@index([dueDate])
+  @@index([deletedAt])
+}
+
+model Payment {
+  id                String        @id @default(cuid())
+  zohoPaymentId     String        @unique
+  zohoPaymentNumber String?
+  customerId        String
+  amount            Decimal       @db.Decimal(18, 2)
+  unallocatedAmount Decimal       @default(0.00) @db.Decimal(18, 2)
+  currency          String        @default("AED") @db.VarChar(3)
+  paymentDate       DateTime
+  paymentMode       String?
+  referenceNumber   String?
+  status            PaymentStatus @default(RECORDED)
+  idempotencyKey    String        @unique
+  voidedAt          DateTime?
+  lastError         String?
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  customer    Customer            @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  allocations PaymentAllocation[]
+
+  @@index([customerId])
+  @@index([status])
+  @@index([paymentDate])
+}
+
+model PaymentAllocation {
+  id              String   @id @default(cuid())
+  paymentId       String
+  invoiceId       String
+  allocatedAmount Decimal  @db.Decimal(18, 2)
+  currency        String   @default("AED") @db.VarChar(3)
+  allocatedAt     DateTime @default(now())
+  idempotencyKey  String   @unique
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  invoice Invoice @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+
+  @@unique([paymentId, invoiceId])
+  @@index([paymentId])
+  @@index([invoiceId])
+}
+
+// ============================================================================
+// Integration Infrastructure & Auditability Models
+// ============================================================================
+
+model OAuthConnection {
+  id                     String                @id @default(cuid())
+  provider               OAuthProvider
+  accountId              String
+  accountName            String?
+  organizationId         String?
+  region                 String
+  scopes                 String?
+  status                 OAuthConnectionStatus @default(ACTIVE)
+  accessTokenCiphertext  String
+  refreshTokenCiphertext String
+  encryptionKeyVersion   String                @default("v1")
+  tokenExpiresAt         DateTime
+  lastRefreshedAt        DateTime?
+  lastError              String?
+  createdAt              DateTime              @default(now())
+  updatedAt              DateTime              @updatedAt
+
+  @@unique([provider, accountId])
+  @@index([provider, status])
+  @@index([provider, organizationId])
+  @@index([tokenExpiresAt])
+}
+
+model IntegrationEvent {
+  id              String                 @id @default(cuid())
+  source          EventSource
+  eventType       String
+  externalEventId String?
+  idempotencyKey  String                 @unique
+  correlationId   String?
+  payload         Json
+  status          IntegrationEventStatus @default(RECEIVED)
+  attempts        Int                    @default(0)
+  processedAt     DateTime?
+  lastError       String?
+  receivedAt      DateTime               @default(now())
+  createdAt       DateTime               @default(now())
+  updatedAt       DateTime               @updatedAt
+
+  @@unique([source, externalEventId])
+  @@index([source, status])
+  @@index([eventType])
+  @@index([correlationId])
+  @@index([receivedAt])
+}
+
+model OutboxEvent {
+  id             String            @id @default(cuid())
+  aggregateType  String
+  aggregateId    String
+  eventType      String
+  idempotencyKey String            @unique
+  correlationId  String?
+  payload        Json
+  status         OutboxEventStatus @default(PENDING)
+  attempts       Int               @default(0)
+  maxAttempts    Int               @default(5)
+  nextRetryAt    DateTime?
+  lockedAt       DateTime?
+  lockedBy       String?
+  lockExpiresAt  DateTime?
+  processedAt    DateTime?
+  lastError      String?
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+
+  @@index([status, nextRetryAt])
+  @@index([status, lockExpiresAt])
+  @@index([aggregateType, aggregateId])
+  @@index([correlationId])
+}
+
+model ApiLog {
+  id             String        @id @default(cuid())
+  provider       OAuthProvider
+  dealId         String?
+  correlationId  String
+  idempotencyKey String?
+  method         String
+  endpoint       String
+  requestHeaders Json?
+  requestBody    Json?
+  responseStatus Int?
+  responseBody   Json?
+  durationMs     Int
+  retryCount     Int           @default(0)
+  isSuccess      Boolean
+  errorMessage   String?
+  createdAt      DateTime      @default(now())
+
+  deal Deal? @relation(fields: [dealId], references: [id], onDelete: SetNull)
+
+  @@index([provider, createdAt])
+  @@index([dealId])
+  @@index([correlationId])
+  @@index([responseStatus])
+  @@index([isSuccess])
+}

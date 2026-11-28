@@ -1,0 +1,58 @@
+services:
+  - type: web
+    name: complyance-backend
+    runtime: node
+    plan: free
+    autoDeploy: true
+    buildCommand: npm ci --include=dev && npm run prisma:generate && npm run build:backend
+    startCommand: npm run prisma:migrate:deploy && npm --workspace=backend run start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: WORKER_MODE
+        value: http-cron
+      - key: DEMO_TAX_MODE
+        value: SIMULATED
+      - key: LOG_LEVEL
+        value: info
+      - key: ZOHO_REGION
+        value: ae
+      - key: ZOHO_ACCOUNTS_URL
+        value: https://accounts.zoho.ae
+      - key: ZOHO_CRM_API_URL
+        value: https://www.zohoapis.ae/crm/v7
+      - key: ZOHO_BOOKS_API_URL
+        value: https://www.zohoapis.ae/books/v3
+      - key: BOOKS_RECONCILIATION_INTERVAL_MS
+        value: "900000"
+      - key: OUTBOX_RECOVERY_INTERVAL_MS
+        value: "120000"
+      - key: API_LOG_RETENTION_DAYS
+        value: "90"
+      - key: DATABASE_URL
+        sync: false
+      - key: INTERNAL_API_KEY
+        sync: false
+      - key: OAUTH_ENCRYPTION_KEY
+        sync: false
+      - key: CORS_ORIGIN
+        sync: false
+      - key: ZOHO_CRM_CLIENT_ID
+        sync: false
+      - key: ZOHO_CRM_CLIENT_SECRET
+        sync: false
+      - key: ZOHO_CRM_REDIRECT_URI
+        sync: false
+      - key: ZOHO_BOOKS_CLIENT_ID
+        sync: false
+      - key: ZOHO_BOOKS_CLIENT_SECRET
+        sync: false
+      - key: ZOHO_BOOKS_REDIRECT_URI
+        sync: false
+      - key: ZOHO_BOOKS_ORGANIZATION_ID
+        sync: false
+      - key: ZOHO_BOOKS_WEBHOOK_SECRET
+        sync: false
+      - key: CRM_WEBHOOK_SECRET
+        sync: false

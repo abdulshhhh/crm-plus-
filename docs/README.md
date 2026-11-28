@@ -1,91 +1,25 @@
-# Complyance Integration Platform
+# Documentation Index
 
-Foundational monorepo for the CRM-to-Zoho Books integration platform.
+See the root [README.md](../README.md) for full setup, local execution, demo walkthrough, and deployment instructions.
 
-## Tech Stack
+## Core Architecture & Design Deliverables
 
-- **Frontend:** React, TypeScript, Vite, Tailwind CSS, shadcn/ui-compatible setup
-- **Backend:** Node.js, Express, TypeScript, Prisma ORM
-- **Data & Queues:** PostgreSQL, Redis, BullMQ
-- **Testing:** Vitest, Supertest
-- **Infrastructure:** Docker, Docker Compose (targeting AWS EC2)
+- [architecture.md](architecture.md) — System architecture & Mermaid component diagram
+- [sequence-diagrams.md](sequence-diagrams.md) — Mermaid sequence diagrams for forward sync, scheduling, payments, webhooks, reconciliation, and uncertain timeouts
+- [field-mapping.md](field-mapping.md) — CRM ↔ PostgreSQL ↔ Zoho Books field mapping & ownership boundaries
+- [milestone-scheduling.md](milestone-scheduling.md) — Go-live and 90-day milestone scheduling & BullMQ recovery
+- [security-and-reliability.md](security-and-reliability.md) — OAuth AES-256-GCM encryption, redaction, idempotency, advisory locks, webhook HMAC verification
+- [books-webhooks-and-reconciliation.md](books-webhooks-and-reconciliation.md) — Zoho Books webhook setup & reconciliation behavior
+- [assignment-scenario-answers.md](assignment-scenario-answers.md) — Detailed implementation answers to all 7 edge-case assignment questions
+- [scenario-verification-matrix.md](scenario-verification-matrix.md) — 20-scenario verification matrix & live/simulated status
+- [api-efficiency-report.md](api-efficiency-report.md) — Measured `ApiLog` efficiency breakdown and call-reduction safeguards
 
-## Project Structure
+## Historical Task Verification Logs
 
-```text
-.
-├── backend/          # Express TypeScript modular monolith API
-├── frontend/         # React + Vite + Tailwind + shadcn/ui starter app
-├── prisma/           # Prisma schema and database migrations
-├── tests/            # Vitest + Supertest integration tests
-├── infrastructure/   # Dockerfiles, Nginx config, EC2 deployment notes
-├── docs/             # Architecture and technical documentation
-├── docker-compose.yml
-├── .env.example
-├── CLAUDE.md
-└── package.json
-```
-
-## Getting Started Locally
-
-### Prerequisites
-
-- Node.js >= 20
-- npm >= 10
-- Docker and Docker Compose
-
-### 1. Configure environment variables
-
-```bash
-cp .env.example .env
-```
-
-Update the placeholder values in `.env` as needed for your local setup.
-
-### 2. Start PostgreSQL and Redis
-
-```bash
-npm run docker:up
-```
-
-(If your environment uses standalone `docker-compose`, run `docker-compose up -d`.)
-
-Verify both services are healthy:
-
-```bash
-docker compose ps
-```
-
-### 3. Install dependencies and generate Prisma Client
-
-```bash
-npm install
-npm run prisma:generate
-```
-
-### 4. Run the application
-
-Start both frontend and backend concurrently:
-
-```bash
-npm run dev
-```
-
-Or run each service independently:
-
-```bash
-npm run dev:backend
-npm run dev:frontend
-```
-
-- Frontend: `http://localhost:5173`
-- Backend health check: `http://localhost:4000/health`
-
-## Verification Commands
-
-```bash
-npm run typecheck
-npm run build
-npm test
-npm run prisma:validate
-```
+- [zoho-discovery.md](zoho-discovery.md)
+- [first-deal-assessment.md](first-deal-assessment.md)
+- [demo-seed-plan.md](demo-seed-plan.md)
+- [demo-crm-verification.md](demo-crm-verification.md)
+- [demo-customer-sync.md](demo-customer-sync.md)
+- [demo-sales-order.md](demo-sales-order.md)
+- [demo-sales-order-simulated-vat-review.md](demo-sales-order-simulated-vat-review.md)

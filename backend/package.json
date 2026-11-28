@@ -12,7 +12,20 @@
     "prisma:generate": "prisma generate --schema=../prisma/schema.prisma",
     "prisma:validate": "prisma validate --schema=../prisma/schema.prisma",
     "prisma:migrate": "prisma migrate dev --schema=../prisma/schema.prisma",
-    "prisma:studio": "prisma studio --schema=../prisma/schema.prisma"
+    "prisma:migrate:deploy": "prisma migrate deploy --schema=../prisma/schema.prisma",
+    "prisma:studio": "prisma studio --schema=../prisma/schema.prisma",
+    "verify:zoho": "tsx src/scripts/verifyZohoConnectivity.ts",
+    "discover:zoho": "tsx src/scripts/runZohoDiscovery.ts",
+    "assess:first-deal": "tsx src/scripts/runFirstDealAssessment.ts",
+    "seed:demo-crm": "tsx src/scripts/seedDemoCrm.ts",
+    "seed:demo-dataset": "tsx src/scripts/seedDemoDatasetV2.ts",
+    "verify:demo-crm": "tsx src/scripts/verifyDemoCrm.ts",
+    "sync:demo-customer": "tsx src/scripts/syncDemoCustomer.ts",
+    "sync:demo-sales-order": "tsx src/scripts/syncDemoSalesOrder.ts",
+    "invoice:signing": "tsx src/scripts/createSigningInvoice.ts",
+    "invoice:process-due": "tsx src/scripts/processScheduledInvoices.ts",
+    "payment:demo": "tsx src/scripts/recordDemoPayment.ts",
+    "reconcile:books": "tsx src/scripts/reconcileBooks.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.8.2",

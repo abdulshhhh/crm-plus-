@@ -1,126 +1,253 @@
-import { useEffect, useState } from 'react';
-import { Activity, Layers, RefreshCw, Server } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import {
+  Activity,
+  Briefcase,
+  Clock,
+  FileSearch,
+  LayoutDashboard,
+  RefreshCw,
+} from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { fetchBackendHealth, type HealthResponse } from '@/lib/api';
-import { frontendEnv } from '@/lib/env';
+import { CollectionsView } from '@/components/CollectionsView';
+import { DealDetailView } from '@/components/DealDetailView';
+import { DealsView } from '@/components/DealsView';
+import { IntegrationLogsView } from '@/components/IntegrationLogsView';
+import { OverviewView } from '@/components/OverviewView';
+import {
+  fetchBackendHealth,
+  fetchFinanceOverview,
+  fetchFinanceSummary,
+  type FinanceOverviewResponse,
+  type FinanceSummaryResponse,
+  type HealthResponse,
+} from '@/lib/api';
 
-type CheckState =
-  | { status: 'idle' }
-  | { status: 'loading' }
-  | { status: 'ok'; data: HealthResponse }
-  | { status: 'error'; message: string };
+type ActiveRoute =
+  | { tab: 'overview' }
+  | { tab: 'deals' }
+  | { tab: 'collections' }
+  | { tab: 'logs' }
+  | { tab: 'deal'; crmDealId: string };
+
+function parseHashRoute(hash: string): ActiveRoute {
+  const clean = hash.replace(/^#\/?/, '').trim();
+  if (clean.startsWith('deal/')) {
+    const id = decodeURIComponent(clean.slice('deal/'.length)).trim();
+    if (id) return { tab: 'deal', crmDealId: id };
+  }
+  if (clean === 'deals') return { tab: 'deals' };
+  if (clean === 'collections') return { tab: 'collections' };
+  if (clean === 'logs') return { tab: 'logs' };
+  return { tab: 'overview' };
+}
+
+function toHash(route: ActiveRoute): string {
+  if (route.tab === 'deal') return `#deal/${encodeURIComponent(route.crmDealId)}`;
+  return `#${route.tab}`;
+}
 
 export function App() {
-  const [health, setHealth] = useState<CheckState>({ status: 'idle' });
+  const [route, setRoute] = useState<ActiveRoute>(() =>
+    typeof window !== 'undefined' ? parseHashRoute(window.location.hash) : { tab: 'overview' }
+  );
 
-  const checkHealth = async () => {
-    setHealth({ status: 'loading' });
-    try {
-      const data = await fetchBackendHealth();
-      setHealth({ status: 'ok', data });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : 'Unable to reach backend';
-      setHealth({ status: 'error', message });
+  const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [healthError, setHealthError] = useState<string | null>(null);
+  const [overview, setOverview] = useState<FinanceOverviewResponse | null>(null);
+  const [summary, setSummary] = useState<FinanceSummaryResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  // Runtime-only operator API key in memory (never bundled or read from VITE_* env vars)
+  const [operatorApiKey, setOperatorApiKey] = useState('');
+
+  const navigate = useCallback((next: ActiveRoute) => {
+    setRoute(next);
+    if (typeof window !== 'undefined') {
+      const targetHash = toHash(next);
+      if (window.location.hash !== targetHash) {
+        window.location.hash = targetHash;
+      }
     }
-  };
-
-  useEffect(() => {
-    void checkHealth();
   }, []);
 
+  useEffect(() => {
+    const onHashChange = () => {
+      setRoute(parseHashRoute(window.location.hash));
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  const loadDashboardData = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    setHealthError(null);
+
+    const [healthRes, overviewRes, summaryRes] = await Promise.allSettled([
+      fetchBackendHealth(),
+      fetchFinanceOverview(),
+      fetchFinanceSummary(),
+    ]);
+
+    if (healthRes.status === 'fulfilled') {
+      setHealth(healthRes.value);
+    } else {
+      setHealthError(
+        healthRes.reason instanceof Error ? healthRes.reason.message : 'Backend unreachable'
+      );
+    }
+
+    if (overviewRes.status === 'fulfilled') {
+      setOverview(overviewRes.value);
+    } else {
+      setError(
+        overviewRes.reason instanceof Error
+          ? overviewRes.reason.message
+          : 'Unable to load dashboard overview'
+      );
+    }
+
+    if (summaryRes.status === 'fulfilled') {
+      setSummary(summaryRes.value);
+    }
+
+    setLoading(false);
+  }, []);
+
+  useEffect(() => {
+    void loadDashboardData();
+  }, [loadDashboardData]);
+
+  const navItems: Array<{
+    id: 'overview' | 'deals' | 'collections' | 'logs';
+    label: string;
+    icon: typeof LayoutDashboard;
+  }> = [
+    { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+    { id: 'deals', label: 'Deals', icon: Briefcase },
+    { id: 'collections', label: 'Collections', icon: Clock },
+    { id: 'logs', label: 'Integration Logs', icon: FileSearch },
+  ];
+
+  const activeNavTab = route.tab === 'deal' ? 'deals' : route.tab;
+
   return (
-    <main className="min-h-screen bg-slate-50 px-6 py-12">
-      <div className="mx-auto max-w-4xl space-y-8">
-        <header className="space-y-3">
-          <div className="flex items-center gap-2">
-            <Badge variant="secondary">Foundation</Badge>
-            <Badge variant="outline">Modular Monolith</Badge>
+    <div className="min-h-screen bg-slate-50 text-slate-900">
+      {/* Top Application Bar */}
+      <header className="border-b bg-white">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-4 sm:px-6">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-xl font-bold tracking-tight text-slate-900">
+                Complyance Integration Platform
+              </h1>
+              {health ? (
+                <Badge className="border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-50">
+                  <Activity className="mr-1 h-3 w-3" />
+                  API Online
+                </Badge>
+              ) : healthError ? (
+                <Badge variant="destructive">API Offline</Badge>
+              ) : (
+                <Badge variant="secondary">Connecting</Badge>
+              )}
+              {overview && <Badge variant="outline">{overview.configuredTaxMode}</Badge>}
+            </div>
+            <p className="text-xs text-slate-500">
+              Zoho CRM ↔ Zoho Books Revenue, Milestone Billing, Collections Aging &amp; Audit Console
+            </p>
           </div>
-          <h1 className="text-3xl font-bold tracking-tight text-slate-900">
-            Complyance Integration Platform
-          </h1>
-          <p className="max-w-2xl text-sm text-slate-600">
-            Foundational workspace for CRM-to-Zoho Books synchronization. Integration pipelines,
-            OAuth connections, and worker queues will be enabled in upcoming tasks.
-          </p>
-        </header>
 
-        <section className="grid gap-4 md:grid-cols-2">
-          <Card>
-            <CardHeader>
-              <div className="flex items-center justify-between">
-                <CardTitle className="flex items-center gap-2">
-                  <Server className="h-4 w-4 text-slate-600" />
-                  Backend API Health
-                </CardTitle>
-                {health.status === 'ok' && <Badge>Connected</Badge>}
-                {health.status === 'error' && <Badge variant="destructive">Unreachable</Badge>}
-                {health.status === 'loading' && <Badge variant="secondary">Checking</Badge>}
-              </div>
-              <CardDescription>
-                Endpoint: <code>{frontendEnv.apiBaseUrl}/health</code>
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              {health.status === 'ok' && (
-                <dl className="grid grid-cols-2 gap-2 text-sm">
-                  <dt className="text-muted-foreground">Service</dt>
-                  <dd className="font-medium">{health.data.service}</dd>
-                  <dt className="text-muted-foreground">Environment</dt>
-                  <dd className="font-medium">{health.data.environment}</dd>
-                  <dt className="text-muted-foreground">Uptime</dt>
-                  <dd className="font-medium">{health.data.uptimeSeconds}s</dd>
-                </dl>
-              )}
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void loadDashboardData()}
+            disabled={loading}
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            Refresh Data
+          </Button>
+        </div>
 
-              {health.status === 'error' && (
-                <p className="text-sm text-destructive">{health.message}</p>
-              )}
-
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => void checkHealth()}
-                disabled={health.status === 'loading'}
+        {/* Navigation Tabs */}
+        <nav
+          aria-label="Primary dashboard navigation"
+          className="mx-auto flex max-w-7xl gap-1 overflow-x-auto px-4 sm:px-6"
+        >
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeNavTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => navigate({ tab: item.id })}
+                className={`inline-flex items-center gap-2 whitespace-nowrap border-b-2 px-4 py-2.5 text-sm font-medium transition-colors ${
+                  isActive
+                    ? 'border-slate-900 text-slate-900'
+                    : 'border-transparent text-slate-600 hover:border-slate-300 hover:text-slate-900'
+                }`}
               >
-                <RefreshCw className="h-3.5 w-3.5" />
-                Refresh Health Check
-              </Button>
-            </CardContent>
-          </Card>
+                <Icon className="h-4 w-4" />
+                {item.label}
+              </button>
+            );
+          })}
+        </nav>
+      </header>
 
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <Layers className="h-4 w-4 text-slate-600" />
-                Platform Readiness
-              </CardTitle>
-              <CardDescription>Bootstrapped workspace modules</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-2 text-sm text-slate-700">
-              <div className="flex items-center justify-between">
-                <span>Frontend UI (Vite + Tailwind + shadcn/ui)</span>
-                <Activity className="h-4 w-4 text-emerald-600" />
-              </div>
-              <div className="flex items-center justify-between">
-                <span>Express TypeScript API</span>
-                <span className="text-xs text-muted-foreground">Port 4000</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span>PostgreSQL + Prisma ORM</span>
-                <span className="text-xs text-muted-foreground">Schema ready</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span>Redis + BullMQ Worker Scaffold</span>
-                <span className="text-xs text-muted-foreground">Pending tasks</span>
-              </div>
-            </CardContent>
-          </Card>
-        </section>
-      </div>
-    </main>
+      {/* Main Content Workspace */}
+      <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6">
+        {route.tab === 'overview' && (
+          <OverviewView
+            overview={overview}
+            summary={summary}
+            loading={loading}
+            error={error}
+            onSelectDeal={(crmDealId) => navigate({ tab: 'deal', crmDealId })}
+            onNavigateTab={(tab) => navigate({ tab })}
+          />
+        )}
+
+        {route.tab === 'deals' && (
+          <DealsView
+            deals={overview?.deals ?? []}
+            loading={loading}
+            error={error}
+            onSelectDeal={(crmDealId) => navigate({ tab: 'deal', crmDealId })}
+          />
+        )}
+
+        {route.tab === 'collections' && (
+          <CollectionsView
+            aging={overview?.collectionsAging ?? null}
+            loading={loading}
+            error={error}
+            onSelectDeal={(crmDealId) => navigate({ tab: 'deal', crmDealId })}
+          />
+        )}
+
+        {route.tab === 'logs' && (
+          <IntegrationLogsView
+            operatorApiKey={operatorApiKey}
+            onSetOperatorApiKey={setOperatorApiKey}
+            onEventRetried={() => void loadDashboardData()}
+          />
+        )}
+
+        {route.tab === 'deal' && (
+          <DealDetailView
+            crmDealId={route.crmDealId}
+            operatorApiKey={operatorApiKey}
+            onSetOperatorApiKey={setOperatorApiKey}
+            onBack={() => navigate({ tab: 'deals' })}
+            onDataUpdated={() => void loadDashboardData()}
+          />
+        )}
+      </main>
+    </div>
   );
 }
 
