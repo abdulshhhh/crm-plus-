@@ -1989,6 +1989,171 @@ export function createSalesOrderSyncService(
           return plan.result;
         }
 
+        // 3a. Reconcile an already-existing Books order before any create POST.
+        // This also covers seeded/demo records that predate the local database.
+        const existingRemote = await reconcileSalesOrderByReference({
+          crmDealId: input.crmDealId,
+          zohoContactId: plan.customer.zohoContactId!,
+          correlationId,
+        });
+
+        if (existingRemote.matches.length > 1) {
+          const reason = `Multiple Zoho Books Sales Orders match CRM Deal ${input.crmDealId}; refusing to create a duplicate.`;
+          await completeOutbox(
+            OutboxEventStatus.FAILED,
+            { ...currentPayload, outcome: 'BLOCKED', taxMode, lastCorrelationId: correlationId },
+            { lastError: reason }
+          );
+          return {
+            outcome: 'SYNC_FAILED',
+            creationOutcome: 'NOT_ATTEMPTED',
+            taxMode,
+            idempotencyKey,
+            dryRun: false,
+            correlationId,
+            crmDealId: input.crmDealId,
+            crmAccountId: plan.customer.crmCustomerId,
+            dealId: lease.existingDeal?.id ?? null,
+            salesOrderId: lease.existingSalesOrder?.id ?? null,
+            zohoSalesOrderId: null,
+            zohoSalesOrderNumber: null,
+            zohoContactId: plan.customer.zohoContactId,
+            booksItemId: null,
+            financials: plan.financials,
+            milestones: plan.milestones,
+            milestoneAllocationDisclaimer: plan.milestoneAllocationDisclaimer,
+            taxVerification: plan.taxVerification,
+            failureReason: reason,
+          };
+        }
+
+        if (existingRemote.matches.length === 1) {
+          const candidate = existingRemote.matches[0];
+          const readBack = await books.getSalesOrderById(candidate.salesOrderId, { correlationId });
+          const verifiedSo = readBack.data;
+
+          if (
+            !verifiedSo ||
+            verifiedSo.customerId !== plan.customer.zohoContactId ||
+            verifiedSo.referenceNumber !== input.crmDealId ||
+            Math.abs(Number(verifiedSo.total) - Number(plan.totalDecimal.toFixed(2))) > 0.01
+          ) {
+            const reason = 'An existing Books Sales Order matched the reference but failed customer/reference/total verification; no new order was created.';
+            await completeOutbox(
+              OutboxEventStatus.FAILED,
+              { ...currentPayload, outcome: 'BLOCKED', taxMode, lastCorrelationId: correlationId },
+              { lastError: reason }
+            );
+            return {
+              outcome: 'SYNC_FAILED',
+              creationOutcome: 'NOT_ATTEMPTED',
+              taxMode,
+              idempotencyKey,
+              dryRun: false,
+              correlationId,
+              crmDealId: input.crmDealId,
+              crmAccountId: plan.customer.crmCustomerId,
+              dealId: lease.existingDeal?.id ?? null,
+              salesOrderId: lease.existingSalesOrder?.id ?? null,
+              zohoSalesOrderId: verifiedSo?.salesOrderId ?? candidate.salesOrderId,
+              zohoSalesOrderNumber: verifiedSo?.salesOrderNumber ?? candidate.salesOrderNumber,
+              zohoContactId: plan.customer.zohoContactId,
+              booksItemId: null,
+              financials: plan.financials,
+              milestones: plan.milestones,
+              milestoneAllocationDisclaimer: plan.milestoneAllocationDisclaimer,
+              taxVerification: plan.taxVerification,
+              failureReason: reason,
+            };
+          }
+
+          const reconciledDeal = await repository.upsertDealAndProduct({
+            crmDealId: input.crmDealId,
+            customerId: plan.customer.id,
+            title: asNonEmptyString(plan.crmDeal.Deal_Name) ?? `Deal ${input.crmDealId}`,
+            subtotalAmount: plan.subtotalDecimal,
+            vatRate: plan.vatRateDecimal,
+            vatAmount: plan.vatAmountDecimal,
+            simulatedVatAmount: plan.simulatedVatAmountDecimal,
+            totalAmount: plan.totalDecimal,
+            taxMode,
+            currency: plan.financials.currency,
+            stage: asNonEmptyString(plan.crmDeal.Stage) ?? 'Closed Won',
+            goLiveDate: parseIsoDateOrNull(plan.crmDeal.Go_live_date),
+            closedWonAt: parseIsoDateOrNull(plan.crmDeal.Closing_Date),
+            integrationStatus: DealIntegrationStatus.IN_PROGRESS,
+            lastError: null,
+            lineItem: {
+              productMappingId: plan.mapping.id,
+              crmLineItemId: String(plan.crmProduct.id),
+              crmProductId: plan.mapping.crmProductId,
+              productName: asNonEmptyString(plan.crmProduct.Product_Name) ?? plan.booksItem.name,
+              quantity: plan.quantityDecimal,
+              unitPrice: plan.unitPriceDecimal,
+              taxRate: plan.vatRateDecimal,
+              lineSubtotal: plan.subtotalDecimal,
+              lineTaxAmount: plan.vatAmountDecimal,
+              simulatedVatAmount: plan.simulatedVatAmountDecimal,
+              lineTotal: plan.subtotalDecimal.add(plan.vatAmountDecimal),
+              currency: plan.financials.currency,
+            },
+          });
+
+          const savedSo = await repository.upsertSalesOrder({
+            idempotencyKey,
+            dealId: reconciledDeal.id,
+            zohoSalesOrderId: verifiedSo.salesOrderId,
+            zohoSalesOrderNumber: verifiedSo.salesOrderNumber,
+            subtotalAmount: plan.subtotalDecimal,
+            taxAmount: plan.vatAmountDecimal,
+            simulatedVatAmount: plan.simulatedVatAmountDecimal,
+            totalAmount: plan.totalDecimal,
+            taxMode,
+            currency: plan.financials.currency,
+            status: mapBooksSalesOrderStatus(verifiedSo.status),
+            lastError: null,
+            syncedAt: now(),
+          });
+
+          await repository.updateDealStatus(input.crmDealId, DealIntegrationStatus.SYNCED, null);
+          await completeOutbox(
+            OutboxEventStatus.COMPLETED,
+            {
+              ...currentPayload,
+              outcome: 'COMPLETED',
+              taxMode,
+              crmAccountId: plan.customer.crmCustomerId,
+              zohoContactId: plan.customer.zohoContactId,
+              zohoSalesOrderId: verifiedSo.salesOrderId,
+              zohoSalesOrderNumber: verifiedSo.salesOrderNumber,
+              expectedTotal: plan.totalDecimal.toFixed(2),
+              lastCorrelationId: correlationId,
+            },
+            { processedAt: now(), lastError: null }
+          );
+
+          return {
+            outcome: 'EXISTING_MAPPING',
+            creationOutcome: 'NOT_ATTEMPTED',
+            taxMode,
+            idempotencyKey,
+            dryRun: false,
+            correlationId,
+            crmDealId: input.crmDealId,
+            crmAccountId: plan.customer.crmCustomerId,
+            dealId: reconciledDeal.id,
+            salesOrderId: savedSo.id,
+            zohoSalesOrderId: verifiedSo.salesOrderId,
+            zohoSalesOrderNumber: verifiedSo.salesOrderNumber,
+            zohoContactId: verifiedSo.customerId,
+            booksItemId: verifiedSo.lineItems[0]?.itemId ?? null,
+            financials: plan.financials,
+            milestones: plan.milestones,
+            milestoneAllocationDisclaimer: plan.milestoneAllocationDisclaimer,
+            taxVerification: plan.taxVerification,
+          };
+        }
+
         // 4. Persist Deal + DealProduct + Draft SalesOrder + Write-ahead UNKNOWN intent BEFORE POST
         const deal = await repository.upsertDealAndProduct({
           crmDealId: input.crmDealId,
