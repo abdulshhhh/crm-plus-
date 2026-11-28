@@ -1,0 +1,12 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// Foundational schema initialized.
+// Domain models for CRM events, Zoho OAuth tokens, sync jobs, invoices,
+// and payments will be added in upcoming tasks.
