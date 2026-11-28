@@ -849,6 +849,8 @@ describe('Zoho Books Sales Order Synchronization', () => {
       workerId: 'so-worker-1',
       lockWaitMaxAttempts: 30,
       lockWaitDelayMs: 5,
+      reconciliationMaxAttempts: 1,
+      reconciliationDelaysMs: [],
     });
     const w2 = createSalesOrderSyncService({
       crm: crmClient,
@@ -858,6 +860,8 @@ describe('Zoho Books Sales Order Synchronization', () => {
       workerId: 'so-worker-2',
       lockWaitMaxAttempts: 30,
       lockWaitDelayMs: 5,
+      reconciliationMaxAttempts: 1,
+      reconciliationDelaysMs: [],
     });
 
     const [r1, r2] = await Promise.all([
