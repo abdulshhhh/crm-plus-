@@ -1,3 +1,5 @@
+import os from 'node:os';
+import path from 'node:path';
 import { OAuthProvider } from '@prisma/client';
 import { describe, expect, it, vi } from 'vitest';
 import type { ApiLogWriter } from '../backend/src/lib/apiLogWriter';
@@ -20,7 +22,11 @@ import {
   DUAL_INVOICE_DEAL_NAME,
   DUAL_INVOICE_DEMO_SEED_MARKER,
 } from '../backend/src/modules/demo/demoSeeder';
-import { parseSeedCliArgs } from '../backend/src/scripts/seedDemoCrm';
+import {
+  parseSeedCliArgs,
+  resolveSeedResultPath,
+  runSeedDemoCrm,
+} from '../backend/src/scripts/seedDemoCrm';
 
 function makeTokenProvider(): TokenProvider {
   return {
@@ -662,5 +668,102 @@ describe('Idempotent Demo CRM Data Seeder (mocked HTTP)', () => {
       Deal_Name: DEMO_DEAL_NAME,
       Amount: 120000,
     });
+  });
+
+  it('resolves seed result path to a writable temp directory by default, supports --output/SEED_RESULT_PATH, and never hides CRM IDs on file write EACCES', async () => {
+    expect(resolveSeedResultPath({ dualInvoiceDemo: true }, {}, '/tmp')).toBe(
+      path.join('/tmp', 'dual-invoice-demo-seed-result.json')
+    );
+    expect(resolveSeedResultPath({ dualInvoiceDemo: false }, {}, '/tmp')).toBe(
+      path.join('/tmp', 'demo-seed-result.json')
+    );
+    expect(
+      resolveSeedResultPath(
+        { dualInvoiceDemo: true },
+        { SEED_RESULT_PATH: '/var/tmp/custom-seed.json' },
+        '/tmp'
+      )
+    ).toBe(path.resolve('/var/tmp/custom-seed.json'));
+    expect(
+      resolveSeedResultPath(
+        { dualInvoiceDemo: true, outputPath: '/var/tmp/cli-override.json' },
+        { SEED_RESULT_PATH: '/var/tmp/ignored-env.json' },
+        '/tmp'
+      )
+    ).toBe(path.resolve('/var/tmp/cli-override.json'));
+
+    expect(
+      parseSeedCliArgs(['--dual-invoice-demo', '--execute', '--output=/tmp/out.json'], {})
+    ).toEqual({
+      execute: true,
+      dualInvoiceDemo: true,
+      outputPath: '/tmp/out.json',
+    });
+    expect(() => parseSeedCliArgs(['--output='], {})).toThrow('--output requires a non-empty value');
+
+    const fakeReport = {
+      mode: 'EXECUTED' as const,
+      marker: DUAL_INVOICE_DEMO_SEED_MARKER,
+      executedAt: '2026-11-29T05:00:00.000Z',
+      correlationId: 'corr-eacces-1',
+      metadataVerifiedModules: ['Accounts' as const, 'Contacts' as const, 'Products' as const, 'Deals' as const],
+      productAssociationStrategy: 'DEAL_PRODUCTS_RELATED_LIST' as const,
+      selectedIntegrationStatus: 'Pending',
+      selectedProductCategory: 'Services',
+      records: {
+        accountId: 'acc_created_999',
+        contactId: 'con_created_999',
+        productId: '8626000000264006',
+        dealId: 'deal_created_999',
+        productAssociated: true,
+      },
+      operations: [],
+    };
+
+    const stdoutLines: string[] = [];
+    const stderrLines: string[] = [];
+    const disconnectSpy = vi.fn(async () => {});
+    const mkdirSpy = vi.fn(async () => {
+      throw Object.assign(new Error("EACCES: permission denied, mkdir '/app/docs'"), {
+        code: 'EACCES',
+      });
+    });
+    const writeFileSpy = vi.fn(async () => {});
+
+    const result = await runSeedDemoCrm({
+      execute: true,
+      dualInvoiceDemo: true,
+      seeder: {
+        seedDemoRecords: vi.fn(async () => fakeReport),
+      },
+      fsImpl: {
+        mkdir: mkdirSpy,
+        writeFile: writeFileSpy,
+      },
+      envVars: { SEED_RESULT_PATH: '/app/docs/forbidden.json' },
+      logStdout: (line) => stdoutLines.push(line),
+      logStderr: (line) => stderrLines.push(line),
+      disconnect: disconnectSpy,
+    });
+
+    expect(result.records).toEqual(fakeReport.records);
+    expect(stdoutLines).toHaveLength(1);
+    expect(JSON.parse(stdoutLines[0]!)).toMatchObject({
+      mode: 'EXECUTED',
+      records: {
+        accountId: 'acc_created_999',
+        contactId: 'con_created_999',
+        productId: '8626000000264006',
+        dealId: 'deal_created_999',
+      },
+    });
+    expect(mkdirSpy).toHaveBeenCalledTimes(1);
+    expect(writeFileSpy).not.toHaveBeenCalled();
+    expect(stderrLines[0]).toContain('EACCES: permission denied');
+    expect(stderrLines[0]).toContain('Created CRM IDs were printed to stdout');
+    expect(disconnectSpy).toHaveBeenCalledTimes(1);
+    expect(resolveSeedResultPath({ dualInvoiceDemo: true })).toBe(
+      path.join(os.tmpdir(), 'dual-invoice-demo-seed-result.json')
+    );
   });
 });
