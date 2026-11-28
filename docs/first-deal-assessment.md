@@ -1,5 +1,7 @@
 # First Closed Won Deal Assessment
 
+> **Historical Snapshot Notice:** This document captures the initial CRM assessment (`2026-11-28T09:51:33.982Z`) of the sample CRM deal `Morlong Associates` (`8626000000262193`), prior to seeding demo deal `8626000000268001` and adopting `DEMO_SIMULATED_VAT` for the unregistered Zoho Books demo organization `170000552713` (no VAT registration/TRN).
+
 - **Generated At:** 2026-11-28T09:51:33.982Z
 - **Correlation ID:** `5704ad03-71c5-42ab-84bb-c258081c98cd`
 - **Zoho Books Organization ID:** `170000552713`
@@ -90,7 +92,7 @@
 | Primary Contact | `Contacts.First_Name`, `Last_Name`, `Email` | `contact.contact_persons[0]` | Attach primary contact person on customer create |
 | `Deal.crmDealId` | `Deals.id` | `salesorder.reference_number` | Idempotent external deal reference |
 | `Deal.dealValue` | `Deals.Amount` | Line item rate / subtotal | Pre-VAT (`120000.00` for demo deal) |
-| VAT (5%) | Configured UAE 5% VAT | `salesorder.line_items[].tax_id` | Compute via `financialCalculator` (`6000.00` VAT, `126000.00` total) |
+| 5% Charge (`NATIVE_UAE_VAT` vs `DEMO_SIMULATED_VAT`) | Configured UAE 5% VAT (`NATIVE_UAE_VAT`) or demo simulation | `salesorder.line_items[].tax_id` (only in `NATIVE_UAE_VAT`) or non-tax simulation line item (`DEMO_SIMULATED_VAT`) | Compute via `financialCalculator` (`6000.00` statutory VAT when `NATIVE_UAE_VAT`; in unregistered demo org `170000552713` under `DEMO_SIMULATED_VAT`, statutory `taxAmount = 0.00`, `simulatedVatAmount = 6000.00`, gross `126000.00`, no `tax_id` sent) |
 | `Deal.currency` | `Deals.Currency` (fallback `AED`) | `currency_code` | Default `AED` when unset in CRM |
 | `Deal.goLiveDate` | `Deals.Go_live_date` | Milestone schedule basis | Final 20% due date = `Go_live_date + 90` calendar days |
 | `ProductMapping` | `Deals` related `Products.id` | `salesorder.line_items[].item_id` (`12406000000006149`) | Explicit mapping in `ProductMapping` table |

@@ -1,4 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { OAuthProvider } from '@prisma/client';
+import { describe, expect, it, vi } from 'vitest';
+import type { ApiLogWriter } from '../backend/src/lib/apiLogWriter';
+import type { TokenProvider } from '../backend/src/lib/zohoHttpClient';
+import {
+  createBooksClient,
+  isSimulatedNonTaxLineItem,
+} from '../backend/src/modules/books/booksClient';
 import {
   REDACTED_VALUE,
   redactErrorMessage,
@@ -135,6 +142,193 @@ describe('API log redaction security', () => {
       status_code: 200,
       error_code: 'NONE',
       amount: '126000.00',
+    });
+  });
+});
+
+describe('Books API log summary simulated non-tax line detection', () => {
+  it('detects only genuine simulated non-tax service lines without misclassifying zero-tax lines', () => {
+    expect(
+      isSimulatedNonTaxLineItem({
+        name: 'Demo-only VAT simulation (not a tax)',
+        product_type: 'service',
+      })
+    ).toBe(true);
+
+    expect(
+      isSimulatedNonTaxLineItem({
+        name: '  demo-only vat simulation (not a tax)  ',
+        product_type: 'service',
+      })
+    ).toBe(true);
+
+    expect(
+      isSimulatedNonTaxLineItem({
+        item_id: '12406000000006149',
+        name: 'ERP Implementation Services',
+      })
+    ).toBe(false);
+
+    expect(
+      isSimulatedNonTaxLineItem({
+        name: 'Advisory Workshop (Zero-Rated)',
+        product_type: 'service',
+      })
+    ).toBe(false);
+
+    expect(
+      isSimulatedNonTaxLineItem({
+        item_id: '12406000000009999',
+        name: 'Demo-only VAT simulation (not a tax)',
+        product_type: 'service',
+      })
+    ).toBe(false);
+
+    expect(
+      isSimulatedNonTaxLineItem({
+        name: 'Demo-only VAT simulation (not a tax)',
+        product_type: 'service',
+        tax_id: '12406000000000100',
+      })
+    ).toBe(false);
+
+    expect(
+      isSimulatedNonTaxLineItem({
+        name: 'Demo-only VAT simulation (not a tax)',
+        product_type: 'goods',
+      })
+    ).toBe(false);
+  });
+
+  it('logs containsSimulatedNonTaxLine accurately on Sales Order and Invoice requests while preserving redaction', async () => {
+    const tokenProvider: TokenProvider = {
+      async getValidAccessToken() {
+        return {
+          connectionId: 'conn_books',
+          provider: OAuthProvider.ZOHO_BOOKS,
+          accessToken: 'super-secret-books-token',
+          organizationId: '170000552713',
+          region: 'ae',
+          apiBaseUrl: 'https://www.zohoapis.ae/books/v3',
+          tokenExpiresAt: new Date(Date.now() + 3600_000),
+          refreshTokenPresent: true,
+          refreshed: false,
+        };
+      },
+    };
+
+    const loggedEntries: Array<ReturnType<typeof sanitizeApiLogEntry>> = [];
+    const apiLogWriter: ApiLogWriter = {
+      async write(entry) {
+        loggedEntries.push(sanitizeApiLogEntry(entry));
+      },
+    };
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (init?.method === 'POST' && url.includes('/books/v3/salesorders')) {
+        return new Response(
+          JSON.stringify({
+            code: 0,
+            message: 'success',
+            salesorder: {
+              salesorder_id: '12406000000006171',
+              salesorder_number: 'SO-00001',
+              customer_id: '12406000000009002',
+              line_items: [],
+            },
+          }),
+          { status: 201 }
+        );
+      }
+      if (init?.method === 'POST' && url.includes('/books/v3/invoices')) {
+        return new Response(
+          JSON.stringify({
+            code: 0,
+            message: 'success',
+            invoice: {
+              invoice_id: '12406000000006180',
+              invoice_number: 'INV-000001',
+              customer_id: '12406000000009002',
+              line_items: [],
+              payments: [],
+            },
+          }),
+          { status: 201 }
+        );
+      }
+      throw new Error(`Unexpected request: ${init?.method} ${url}`);
+    });
+
+    const books = createBooksClient({
+      tokenProvider,
+      fetchImpl: fetchMock as unknown as typeof fetch,
+      apiLogWriter,
+    });
+
+    await books.createSalesOrder({
+      customer_id: '12406000000009002',
+      line_items: [
+        { item_id: '12406000000006149', name: 'ERP Implementation Services', rate: 120000, quantity: 1 },
+        { name: 'Demo-only VAT simulation (not a tax)', product_type: 'service', rate: 6000, quantity: 1 },
+      ],
+    });
+
+    await books.createSalesOrder({
+      customer_id: '12406000000009002',
+      line_items: [
+        { item_id: '12406000000006149', name: 'Zero-Tax Service', rate: 50000, quantity: 1 },
+        { name: 'Custom Zero-Tax Advisory Fee', product_type: 'service', rate: 1000, quantity: 1 },
+      ],
+    });
+
+    await books.createInvoice({
+      customer_id: '12406000000009002',
+      salesorder_id: '12406000000006171',
+      line_items: [
+        { salesorder_item_id: 'so_li_1', name: 'ERP Implementation Services', rate: 120000, quantity: 0.5 },
+        {
+          salesorder_item_id: 'so_li_2',
+          name: 'Demo-only VAT simulation (not a tax)',
+          product_type: 'service',
+          rate: 6000,
+          quantity: 0.5,
+        },
+      ],
+    });
+
+    await books.createInvoice({
+      customer_id: '12406000000009002',
+      line_items: [
+        { item_id: '12406000000006149', name: 'Taxed Line', rate: 10000, quantity: 1, tax_id: 'tax_5' },
+      ],
+    });
+
+    expect(loggedEntries).toHaveLength(4);
+    expect(loggedEntries[0]?.requestHeaders).toEqual({
+      Accept: 'application/json',
+      Authorization: REDACTED_VALUE,
+      'Content-Type': 'application/json',
+    });
+    expect(loggedEntries[0]?.requestBody).toMatchObject({
+      resource: 'salesorders',
+      hasTaxIds: false,
+      containsSimulatedNonTaxLine: true,
+    });
+    expect(loggedEntries[1]?.requestBody).toMatchObject({
+      resource: 'salesorders',
+      hasTaxIds: false,
+      containsSimulatedNonTaxLine: false,
+    });
+    expect(loggedEntries[2]?.requestBody).toMatchObject({
+      resource: 'invoices',
+      hasTaxIds: false,
+      containsSimulatedNonTaxLine: true,
+    });
+    expect(loggedEntries[3]?.requestBody).toMatchObject({
+      resource: 'invoices',
+      hasTaxIds: true,
+      containsSimulatedNonTaxLine: false,
     });
   });
 });

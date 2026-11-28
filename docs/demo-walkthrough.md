@@ -36,6 +36,8 @@ Replace `<APP_DOMAIN>` with your public HTTPS domain (never plain HTTP for webho
 
 ## 3. End-to-End Demo Walkthrough Script (Non-Destructive)
 
+> **Unregistered Demo Org & Non-Tax Simulation Notice:** Zoho Books UAE organization `170000552713` is an unregistered demo organization with VAT disabled and no TRN. Under `DEMO_TAX_MODE=DEMO_SIMULATED_VAT`, `taxAmount` is `AED 0.00` and no `tax_id` is sent to Zoho Books; the `AED 6,000.00` charge (`Demo-only VAT simulation (not a tax)`) is a demo-only simulated charge, **not** statutory UAE VAT and **not** a UAE Tax Invoice.
+
 Preserved live UAE demo records (remain untouched unless explicit mutations are authorized):
 - **Customer:** `Complyance Demo Technologies` (CRM `8626000000266001` ↔ Books `12406000000009002`)
 - **Deal:** `Complyance ERP Implementation — Demo` (`8626000000268001`, Closed Won, `AED 120,000` subtotal + `AED 6,000` demo non-tax simulation = `AED 126,000`)

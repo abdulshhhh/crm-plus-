@@ -45,7 +45,7 @@ The integration **never infers or guesses** a Zoho Books Item. Unmapped or inact
 | `Deals.Amount` | `subtotalAmount` (`120000.00`) | Primary `line_items[0].rate` × `1` | Linked to `ProductMapping.zohoItemId` |
 | `DEMO_TAX_MODE = NATIVE_UAE_VAT` | `taxAmount` (5% VAT) | `line_items[0].tax_id` (verified active 5%) | Blocked if active 5% tax missing |
 | `DEMO_TAX_MODE = DEMO_SIMULATED_VAT` | `simulatedVatAmount` (`6000.00`), `taxAmount = 0.00` | Additional service line item `Demo-only VAT simulation (not a tax)` (`product_type: "service"`, no `item_id`, no `tax_id`) | Explicitly disclosed in `notes` & `terms` |
-| Gross Total | `totalAmount` (`126000.00`) | `salesorder.total` | Sum verified via `Prisma.Decimal` |
+| Gross Billing Total | `totalAmount` (`126000.00`) | `salesorder.total` | `subtotalAmount + taxAmount + simulatedVatAmount` via `Prisma.Decimal` (`120000.00` subtotal + `0.00` statutory VAT + `6000.00` demo non-tax simulation in unregistered demo org `170000552713`) |
 | `Deals.Closing_Date` | `Deal.closedWonAt` | `date` (`YYYY-MM-DD`) | Read-only from CRM |
 
 ---
@@ -69,7 +69,7 @@ The integration **never infers or guesses** a Zoho Books Item. Unmapped or inact
 |---|---|---|---|---|
 | Sync Status | `Integration_Status` | Integration | `Books / DB → CRM` | `"synced"` (exact lowercase picklist value verified via metadata) |
 | Sales Order ID | `Zoho_sales_order_id` | Integration | `Books → DB → CRM` | `SalesOrder.zohoSalesOrderId` (`12406000000006171`) |
-| Sales Order Total | `Sales_Order_Total` | Integration | `Books → DB → CRM` | Gross SO total (`126000`) |
+| Sales Order Total | `Sales_Order_Total` | Integration | `Books → DB → CRM` | Gross SO total (`126000`: includes `6000` `simulatedVatAmount` non-tax charge in `DEMO_SIMULATED_VAT`, `0.00` statutory VAT) |
 | Total Invoiced | `total_invoiced` | Integration | `Books → DB → CRM` | Sum of active non-`VOID`, non-`DELETED` invoices |
 | Total Collected | `Total_Collected` | Integration | `Books → DB → CRM` | Sum of non-`VOID` `PaymentAllocation.allocatedAmount` linked to this Deal |
 | Unpaid Invoiced | `Unpaid_Invoiced_Amount` | Integration | `Books → DB → CRM` | `sum(invoice.amount - allocated)` across active invoices |

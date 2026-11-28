@@ -222,6 +222,22 @@ export interface CreateBooksInvoicePayload {
   }>;
 }
 
+export const SIMULATED_NON_TAX_LINE_NAME = 'demo-only vat simulation (not a tax)';
+
+export function isSimulatedNonTaxLineItem(li: {
+  item_id?: string;
+  name?: string;
+  product_type?: string;
+  tax_id?: string;
+}): boolean {
+  return (
+    !li.tax_id &&
+    !li.item_id &&
+    li.product_type === 'service' &&
+    (li.name ?? '').trim().toLowerCase() === SIMULATED_NON_TAX_LINE_NAME
+  );
+}
+
 interface BooksListPayload {
   code?: number;
   message?: string;
@@ -1172,6 +1188,7 @@ export function createBooksClient(deps: {
           referenceNumber: salesOrderPayload.reference_number ?? null,
           lineItemsCount: salesOrderPayload.line_items.length,
           hasTaxIds: salesOrderPayload.line_items.some((li) => Boolean(li.tax_id)),
+          containsSimulatedNonTaxLine: salesOrderPayload.line_items.some(isSimulatedNonTaxLineItem),
           hasCustomFields: Boolean(salesOrderPayload.custom_fields?.length),
         },
         validateAndSummarize: (httpStatus, rawPayload) => {
@@ -1433,6 +1450,7 @@ export function createBooksClient(deps: {
           referenceNumber: invoicePayload.reference_number ?? null,
           lineItemsCount: invoicePayload.line_items.length,
           hasTaxIds: invoicePayload.line_items.some((li) => Boolean(li.tax_id)),
+          containsSimulatedNonTaxLine: invoicePayload.line_items.some(isSimulatedNonTaxLineItem),
         },
         validateAndSummarize: (httpStatus, rawPayload) => {
           const endpoint = `/books/v3/invoices?organization_id=${organizationId}`;

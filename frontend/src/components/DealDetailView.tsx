@@ -134,6 +134,26 @@ export function DealDetailView({
         </div>
       </div>
 
+      {/* Demo Simulated Tax Disclosure Banner */}
+      {deal.taxMode === 'DEMO_SIMULATED_VAT' && (
+        <Card className="border-amber-300 bg-amber-50">
+          <CardHeader className="py-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="outline" className="border-amber-400 bg-amber-100 text-amber-950">
+                DEMO_SIMULATED_VAT
+              </Badge>
+              <CardTitle className="text-sm font-semibold text-amber-950">
+                Demo Tax Disclosure (Non-Tax Simulation)
+              </CardTitle>
+            </div>
+            <CardDescription className="text-amber-900">
+              Demo-only simulated charge. Not statutory UAE VAT. This organisation has no VAT
+              registration/TRN. This is not a UAE Tax Invoice.
+            </CardDescription>
+          </CardHeader>
+        </Card>
+      )}
+
       {/* Hold Resolution Banner for Reopened / Amount-Changed Deals */}
       {deal.integrationStatus === 'ON_HOLD' && (
         <Card className="border-amber-300 bg-amber-50">
@@ -211,7 +231,7 @@ export function DealDetailView({
             Contract revenue, VAT / simulated billing split, collections &amp; remaining milestone balance
           </CardDescription>
         </CardHeader>
-        <CardContent className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-5">
+        <CardContent className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-6">
           <div className="rounded-md border bg-slate-50 p-3">
             <div className="text-xs text-slate-500">Contract Subtotal</div>
             <div className="mt-1 font-semibold tabular-nums">
@@ -219,16 +239,35 @@ export function DealDetailView({
             </div>
           </div>
           <div className="rounded-md border bg-slate-50 p-3">
-            <div className="text-xs text-slate-500">
-              {deal.taxMode === 'DEMO_SIMULATED_VAT' ? 'Simulated Charge' : 'Statutory VAT'}
-            </div>
+            <div className="text-xs text-slate-500">Actual Statutory VAT</div>
             <div className="mt-1 font-semibold tabular-nums">
-              {formatCurrency(
+              {formatCurrency(deal.actualTaxAmount, currency)}
+            </div>
+          </div>
+          <div
+            className={
+              deal.taxMode === 'DEMO_SIMULATED_VAT'
+                ? 'rounded-md border border-amber-200 bg-amber-50/70 p-3'
+                : 'rounded-md border bg-slate-50 p-3'
+            }
+          >
+            <div
+              className={
                 deal.taxMode === 'DEMO_SIMULATED_VAT'
-                  ? deal.simulatedVatAmount
-                  : deal.actualTaxAmount,
-                currency
-              )}
+                  ? 'text-xs text-amber-900'
+                  : 'text-xs text-slate-500'
+              }
+            >
+              Simulated Charge (Not Tax)
+            </div>
+            <div
+              className={
+                deal.taxMode === 'DEMO_SIMULATED_VAT'
+                  ? 'mt-1 font-semibold tabular-nums text-amber-950'
+                  : 'mt-1 font-semibold tabular-nums'
+              }
+            >
+              {formatCurrency(deal.simulatedVatAmount, currency)}
             </div>
           </div>
           <div className="rounded-md border bg-slate-50 p-3">
@@ -270,7 +309,10 @@ export function DealDetailView({
                   <tr className="border-b text-xs uppercase text-slate-500">
                     <th className="py-2 pr-4">SO Number</th>
                     <th className="py-2 pr-4">Zoho SO ID</th>
+                    <th className="py-2 pr-4">Tax Mode</th>
                     <th className="py-2 pr-4 text-right">Subtotal</th>
+                    <th className="py-2 pr-4 text-right">Statutory VAT</th>
+                    <th className="py-2 pr-4 text-right">Sim Charge (Not Tax)</th>
                     <th className="py-2 pr-4 text-right">Total</th>
                     <th className="py-2 pr-4">Synced At</th>
                     <th className="py-2">Status</th>
@@ -281,8 +323,26 @@ export function DealDetailView({
                     <tr key={so.id}>
                       <td className="py-2.5 pr-4 font-medium">{so.zohoSalesOrderNumber ?? '—'}</td>
                       <td className="py-2.5 pr-4 font-mono text-xs">{so.zohoSalesOrderId ?? '—'}</td>
+                      <td className="py-2.5 pr-4">
+                        <Badge
+                          variant="outline"
+                          className={
+                            so.taxMode === 'DEMO_SIMULATED_VAT'
+                              ? 'border-amber-300 bg-amber-50 text-amber-900'
+                              : ''
+                          }
+                        >
+                          {so.taxMode === 'DEMO_SIMULATED_VAT' ? 'Demo Sim (Not Tax)' : so.taxMode}
+                        </Badge>
+                      </td>
                       <td className="py-2.5 pr-4 text-right tabular-nums">
                         {formatCurrency(so.subtotalAmount, so.currency)}
+                      </td>
+                      <td className="py-2.5 pr-4 text-right tabular-nums">
+                        {formatCurrency(so.taxAmount, so.currency)}
+                      </td>
+                      <td className="py-2.5 pr-4 text-right tabular-nums text-amber-900">
+                        {formatCurrency(so.simulatedVatAmount, so.currency)}
                       </td>
                       <td className="py-2.5 pr-4 text-right font-semibold tabular-nums">
                         {formatCurrency(so.totalAmount, so.currency)}
@@ -357,8 +417,12 @@ export function DealDetailView({
                     <tr className="border-b text-xs uppercase text-slate-500">
                       <th className="py-2 pr-4">Invoice #</th>
                       <th className="py-2 pr-4">Zoho ID</th>
+                      <th className="py-2 pr-4">Tax Mode</th>
                       <th className="py-2 pr-4">Issued</th>
                       <th className="py-2 pr-4">Due</th>
+                      <th className="py-2 pr-4 text-right">Subtotal</th>
+                      <th className="py-2 pr-4 text-right">Statutory VAT</th>
+                      <th className="py-2 pr-4 text-right">Sim Charge (Not Tax)</th>
                       <th className="py-2 pr-4 text-right">Total</th>
                       <th className="py-2 pr-4 text-right">Balance Due</th>
                       <th className="py-2">Status</th>
@@ -369,9 +433,32 @@ export function DealDetailView({
                       <tr key={inv.id}>
                         <td className="py-2.5 pr-4 font-medium">{inv.zohoInvoiceNumber ?? '—'}</td>
                         <td className="py-2.5 pr-4 font-mono text-xs">{inv.zohoInvoiceId ?? '—'}</td>
+                        <td className="py-2.5 pr-4">
+                          <Badge
+                            variant="outline"
+                            className={
+                              inv.taxMode === 'DEMO_SIMULATED_VAT'
+                                ? 'border-amber-300 bg-amber-50 text-amber-900'
+                                : ''
+                            }
+                          >
+                            {inv.taxMode === 'DEMO_SIMULATED_VAT'
+                              ? 'Demo Sim (Not Tax)'
+                              : inv.taxMode}
+                          </Badge>
+                        </td>
                         <td className="py-2.5 pr-4 text-xs">{formatShortDate(inv.issuedAt)}</td>
                         <td className="py-2.5 pr-4 text-xs">{formatShortDate(inv.dueDate)}</td>
                         <td className="py-2.5 pr-4 text-right tabular-nums">
+                          {formatCurrency(inv.subtotalAmount, inv.currency)}
+                        </td>
+                        <td className="py-2.5 pr-4 text-right tabular-nums">
+                          {formatCurrency(inv.taxAmount, inv.currency)}
+                        </td>
+                        <td className="py-2.5 pr-4 text-right tabular-nums text-amber-900">
+                          {formatCurrency(inv.simulatedVatAmount, inv.currency)}
+                        </td>
+                        <td className="py-2.5 pr-4 text-right font-semibold tabular-nums">
                           {formatCurrency(inv.amount, inv.currency)}
                         </td>
                         <td className="py-2.5 pr-4 text-right font-semibold tabular-nums">

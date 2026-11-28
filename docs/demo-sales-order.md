@@ -1,5 +1,7 @@
 # Demo Sales Order Synchronization Report (`TASK 012`)
 
+> **Historical Snapshot Notice:** This document records the earlier `TASK 012` pre-flight check (`2026-11-28T10:51:52Z`), before the demo executed under `DEMO_TAX_MODE=DEMO_SIMULATED_VAT`. Zoho Books UAE organization `170000552713` remains an unregistered demo organization with VAT disabled (`is_tax_enabled: false`) and no TRN (`tax_reg_no: ""`). The subsequent live demo Sales Order (`SO-00001` / `12406000000006171`) used `DEMO_SIMULATED_VAT`, recording `AED 0.00` statutory VAT (`taxAmount = 0.00`, no `tax_id`) plus an explicitly labeled non-tax service line (`Demo-only VAT simulation (not a tax)`, `AED 6,000.00`).
+
 - **Checked At (UTC):** `2026-11-28T10:51:52Z`
 - **Target CRM Deal:** `8626000000268001` (`Complyance ERP Implementation — Demo`, `Stage=Closed Won`, `Closing_Date=2026-11-28`, `Go_live_date=2026-12-15`)
 - **Target CRM Account:** `8626000000266001` → Zoho Books Customer `12406000000009002`
@@ -40,9 +42,9 @@ Computed via `calculateContractTotals` (`backend/src/modules/finance/financialCa
 | --- | --- | --- |
 | Unit Price × Quantity (`1` × `ERP Implementation Services`) | `120000.00` | Explicit `ProductMapping`: `COMPLY-DEMO-ERP-001` → `12406000000006149` |
 | **Subtotal** | **`120000.00`** | Pre-VAT Deal amount verified against CRM Deal & Product |
-| **VAT Rate** | **`5.00%`** | Blocked pending Zoho Books 5% VAT configuration |
-| **VAT Amount** | **`6000.00`** | Computed (`roundCurrency(120000.00 * 5.00 / 100)`) |
-| **Sales Order Total** | **`126000.00`** | Gross total (`120000.00 + 6000.00`) |
+| **VAT Rate** | **`5.00%`** | Historical pre-flight calculation prior to `DEMO_SIMULATED_VAT` (native `tax_id` blocked on unregistered org `170000552713`) |
+| **VAT Amount (Historical Target) / Non-Tax Simulation** | **`6000.00`** | Computed (`roundCurrency(120000.00 * 5.00 / 100)`); in live `DEMO_SIMULATED_VAT` execution, statutory `taxAmount = 0.00` and `simulatedVatAmount = 6000.00` (not statutory VAT) |
+| **Sales Order Total** | **`126000.00`** | Gross billing total (`120000.00` contract subtotal + `6000.00` historical VAT target / demo non-tax simulation) |
 
 ---
 
