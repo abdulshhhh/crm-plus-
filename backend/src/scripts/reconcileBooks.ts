@@ -1,3 +1,4 @@
+import { readCliFlagValue } from '../lib/cliArgs';
 import { disconnectPrisma } from '../lib/prisma';
 import { booksReverseSyncService } from '../modules/reconciliation/reverseSyncService';
 
@@ -13,12 +14,7 @@ export function parseReconcileBooksCliArgs(
     ? true
     : !(args.has('--execute') || envVars.npm_config_execute === 'true');
 
-  let crmDealId: string | undefined;
-  for (let i = 0; i < argv.length; i += 1) {
-    if (argv[i] === '--deal' && argv[i + 1]) {
-      crmDealId = argv[i + 1];
-    }
-  }
+  const crmDealId = readCliFlagValue(argv, '--deal');
 
   return { dryRun, ...(crmDealId ? { crmDealId } : {}) };
 }

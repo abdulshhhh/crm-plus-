@@ -1332,8 +1332,15 @@ describe('Milestone Invoice Workflow (Task 013)', () => {
         const body = JSON.parse(String(init?.body)) as {
           reference_number: string;
           salesorder_id: string;
+          date: string;
+          due_date: string;
         };
         expect(body.salesorder_id).toBe('12406000000099171');
+        expect(body.due_date >= body.date).toBe(true);
+        if (body.reference_number.endsWith('GO_LIVE')) {
+          expect(body.date).toBe('2026-11-29');
+          expect(body.due_date).toBe('2026-11-29');
+        }
         const idx = createdInvoices.length + 1;
         const invoice = {
           invoice_id: `inv_dual_${idx}`,
@@ -1415,5 +1422,96 @@ describe('Milestone Invoice Workflow (Task 013)', () => {
     expect(
       baseRepo.outboxByKey.get('books-invoice:170000552713:deal_dual_1:FINAL')?.status
     ).toBe(OutboxEventStatus.PENDING);
+  });
+
+  it('8. processDueScheduledInvoices excludes non-PENDING (FAILED/PROCESSING) outbox jobs while preserving future due_date when >= issue date', async () => {
+    const baseRepo = createInMemoryMilestoneInvoiceRepo();
+    const pastDueKey = 'books-invoice:170000552713:8626000000268001:GO_LIVE';
+    const futureFinalKey = 'books-invoice:170000552713:8626000000268001:FINAL';
+    const fetchMock = vi.fn<typeof fetch>(async (url, init) => {
+      const target = String(url);
+      const method = init?.method ?? 'GET';
+      if (method === 'GET' && target.includes('/books/v3/salesorders/12406000000006171')) {
+        return new Response(JSON.stringify(makeBooksSalesOrderJson('open')), { status: 200 });
+      }
+      if (method === 'POST' && target.includes('/books/v3/invoices?')) {
+        const body = JSON.parse(String(init?.body)) as { date: string; due_date: string };
+        return new Response(
+          JSON.stringify({
+            code: 0,
+            message: 'success',
+            invoice: {
+              invoice_id: 'inv_future_1',
+              invoice_number: 'INV-FUT-1',
+              reference_number: '8626000000268001-FINAL',
+              salesorder_id: '12406000000006171',
+              customer_id: '12406000000009002',
+              status: 'sent',
+              currency_code: 'AED',
+              total: 25200,
+              balance: 25200,
+              date: body.date,
+              due_date: body.due_date,
+              line_items: [],
+              payments: [],
+            },
+          }),
+          { status: 201 }
+        );
+      }
+      throw new Error(`Unexpected Books call: ${method} ${target}`);
+    });
+
+    const service = createMilestoneInvoiceService({
+      books: createBooksClient({
+        tokenProvider: makeTokenProvider(),
+        fetchImpl: fetchMock,
+        apiLogWriter: { async write() {} },
+      }),
+      repository: baseRepo,
+      now: () => new Date('2026-12-20T00:00:00.000Z'),
+    });
+
+    await service.scheduleMilestonesOnly({ crmDealId: '8626000000268001' });
+
+    // Simulate worker transition of GO_LIVE outbox event to FAILED (e.g. after 400 rejection)
+    const goLiveOutbox = baseRepo.outboxByKey.get(pastDueKey)!;
+    baseRepo.outboxByKey.set(pastDueKey, {
+      ...goLiveOutbox,
+      status: OutboxEventStatus.FAILED,
+      lastError: 'Simulated 400 rejection',
+    });
+
+    const afterFailed = await service.processDueScheduledInvoices({
+      crmDealId: '8626000000268001',
+      dryRun: true,
+    });
+    expect(afterFailed.dueCount).toBe(0);
+    expect(afterFailed.results).toEqual([]);
+
+    // Also verify PROCESSING outbox state is excluded by findDueScheduledOutboxJobs
+    baseRepo.outboxByKey.set(pastDueKey, {
+      ...goLiveOutbox,
+      status: OutboxEventStatus.PROCESSING,
+      lockedBy: 'complyance-worker',
+    });
+    const afterProcessing = await service.processDueScheduledInvoices({
+      crmDealId: '8626000000268001',
+      dryRun: false,
+    });
+    expect(afterProcessing.dueCount).toBe(0);
+    expect(afterProcessing.results).toEqual([]);
+
+    // Future FINAL milestone (2027-03-15 >= 2026-12-20) preserves its future due_date unchanged
+    const finalDry = await service.issueMilestoneInvoice({
+      crmDealId: '8626000000268001',
+      milestoneType: 'FINAL',
+      dryRun: true,
+      allowEarlyExecution: true,
+    });
+    expect(finalDry.outcome).toBe('DRY_RUN_CREATE_PLANNED');
+    expect(finalDry.plannedPayloadPreview?.exactBooksInvoicePayload.date).toBe('2026-12-20');
+    expect(finalDry.plannedPayloadPreview?.exactBooksInvoicePayload.due_date).toBe('2027-03-15');
+    expect(baseRepo.outboxByKey.get(futureFinalKey)?.status).toBe(OutboxEventStatus.PENDING);
   });
 });

@@ -1414,4 +1414,23 @@ describe('Zoho Books reverse sync & reconciliation (Task 015)', () => {
     expect(crmPutCount).toBe(1);
     expect(repo.invoices[0].paymentAllocations).toHaveLength(1);
   });
+
+  it('7. parseReconcileBooksCliArgs supports both --deal=<id> and --deal <id> flags cleanly', () => {
+    expect(parseReconcileBooksCliArgs([], {})).toEqual({ dryRun: true });
+    expect(
+      parseReconcileBooksCliArgs(['--dry-run', '--deal=8626000000271003'], {})
+    ).toEqual({
+      dryRun: true,
+      crmDealId: '8626000000271003',
+    });
+    expect(
+      parseReconcileBooksCliArgs(['--execute', '--deal', '8626000000271003'], {})
+    ).toEqual({
+      dryRun: false,
+      crmDealId: '8626000000271003',
+    });
+    expect(() => parseReconcileBooksCliArgs(['--deal='], {})).toThrow(
+      '--deal requires a non-empty value'
+    );
+  });
 });

@@ -911,7 +911,10 @@ export function createMilestoneInvoiceService(
     }
 
     const issueDateStr = toYyyyMmDd(params.issueDate);
-    const dueDateStr = params.milestoneSummary.dueDate ?? issueDateStr;
+    const rawDueDateStr = params.milestoneSummary.dueDate ?? issueDateStr;
+    // Zoho Books rejects invoices with due_date earlier than invoice date (HTTP 400);
+    // preserve past contractual due dates in PostgreSQL while clamping Books due_date >= date.
+    const dueDateStr = rawDueDateStr < issueDateStr ? issueDateStr : rawDueDateStr;
 
     const notes =
       taxModeValue === 'DEMO_SIMULATED_VAT'
