@@ -68,12 +68,33 @@ export type InvoiceCreationState =
   | 'FAILED'
   | 'NOT_ATTEMPTED';
 
+// NOTE: This interface was not present in the pasted source but is referenced by
+// issueMilestoneInvoice(). Remove this block if it is already declared elsewhere.
 export interface IssueMilestoneInvoiceInput {
   crmDealId: string;
   milestoneType: MilestoneKind;
   dryRun?: boolean;
-  allowEarlyExecution?: boolean;
   correlationId?: string;
+  allowEarlyExecution?: boolean;
+}
+
+export interface ScheduleMilestonesInput {
+  crmDealId: string;
+  correlationId?: string;
+}
+
+export interface ScheduleMilestonesResult {
+  outcome: 'SCHEDULED' | 'BLOCKED_PRECONDITION';
+  creationOutcome: 'NOT_ATTEMPTED';
+  dryRun: false;
+  correlationId: string;
+  crmDealId: string;
+  dealId: string | null;
+  taxMode: TaxModeValue;
+  zohoSalesOrderId: string | null;
+  zohoContactId: string | null;
+  scheduledMilestones: ScheduledMilestoneSummary[];
+  blockerReason?: string;
 }
 
 export interface ScheduledMilestoneSummary {
@@ -993,6 +1014,83 @@ export function createMilestoneInvoiceService(
       409,
       'MILESTONE_INVOICE_LOCKED'
     );
+  }
+
+  async function scheduleMilestonesOnly(
+    input: ScheduleMilestonesInput
+  ): Promise<ScheduleMilestonesResult> {
+    const correlationId = input.correlationId ?? crypto.randomUUID();
+    const deal = await repository.findDealWithRelations(input.crmDealId);
+
+    const blocked = (
+      reason: string,
+      dealId: string | null = null,
+      taxMode: TaxModeValue = 'NATIVE_UAE_VAT',
+      zohoSalesOrderId: string | null = null,
+      zohoContactId: string | null = null
+    ): ScheduleMilestonesResult => ({
+      outcome: 'BLOCKED_PRECONDITION',
+      creationOutcome: 'NOT_ATTEMPTED',
+      dryRun: false,
+      correlationId,
+      crmDealId: input.crmDealId,
+      dealId,
+      taxMode,
+      zohoSalesOrderId,
+      zohoContactId,
+      scheduledMilestones: [],
+      blockerReason: reason,
+    });
+
+    if (!deal) {
+      return blocked(`Local Deal ${input.crmDealId} was not found in PostgreSQL.`);
+    }
+
+    const taxMode = toTaxModeValue(deal.taxMode);
+    const salesOrder =
+      deal.salesOrders.find((so) => Boolean(so.zohoSalesOrderId)) ?? null;
+
+    if (!salesOrder?.zohoSalesOrderId || !deal.customer.zohoContactId) {
+      return blocked(
+        'Synced Books Sales Order ID and Customer Contact ID are required.',
+        deal.id,
+        taxMode,
+        salesOrder?.zohoSalesOrderId ?? null,
+        deal.customer.zohoContactId ?? null
+      );
+    }
+
+    if (deal.integrationStatus !== DealIntegrationStatus.SYNCED) {
+      return blocked(
+        `Deal ${input.crmDealId} integrationStatus is ${deal.integrationStatus}, expected SYNCED.`,
+        deal.id,
+        taxMode,
+        salesOrder.zohoSalesOrderId,
+        deal.customer.zohoContactId
+      );
+    }
+
+    const organizationId = await books.getOrganizationId(correlationId);
+    const { summaries } = await ensureSchedule({
+      deal,
+      salesOrder,
+      organizationId,
+      correlationId,
+      dryRun: false,
+    });
+
+    return {
+      outcome: 'SCHEDULED',
+      creationOutcome: 'NOT_ATTEMPTED',
+      dryRun: false,
+      correlationId,
+      crmDealId: input.crmDealId,
+      dealId: deal.id,
+      taxMode,
+      zohoSalesOrderId: salesOrder.zohoSalesOrderId,
+      zohoContactId: deal.customer.zohoContactId,
+      scheduledMilestones: summaries,
+    };
   }
 
   async function issueMilestoneInvoice(
@@ -2056,6 +2154,7 @@ export function createMilestoneInvoiceService(
   }
 
   return {
+    scheduleMilestonesOnly,
     issueMilestoneInvoice,
     processDueScheduledInvoices,
   };

@@ -33,6 +33,7 @@
     "verify:demo-crm": "npm --workspace=backend run verify:demo-crm",
     "sync:demo-customer": "npm --workspace=backend run sync:demo-customer --",
     "sync:demo-sales-order": "npm --workspace=backend run sync:demo-sales-order --",
+    "invoice:schedule": "npm --workspace=backend run invoice:schedule --",
     "invoice:signing": "npm --workspace=backend run invoice:signing --",
     "invoice:process-due": "npm --workspace=backend run invoice:process-due --",
     "payment:demo": "npm --workspace=backend run payment:demo --",

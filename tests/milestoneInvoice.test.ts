@@ -30,6 +30,10 @@ import {
   type MilestoneInvoiceRepository,
 } from '../backend/src/modules/invoices/milestoneInvoiceService';
 import { parseScheduledInvoicesCliArgs } from '../backend/src/scripts/processScheduledInvoices';
+import {
+  parseScheduleMilestonesCliArgs,
+  runScheduleDemoMilestones,
+} from '../backend/src/scripts/scheduleDemoMilestones';
 import { parseSigningInvoiceCliArgs } from '../backend/src/scripts/createSigningInvoice';
 
 function makeTokenProvider(onRefresh?: () => void): TokenProvider {
@@ -926,5 +930,223 @@ describe('Milestone Invoice Workflow (Task 013)', () => {
     });
     expect(parseScheduledInvoicesCliArgs([], {})).toEqual({ dryRun: true });
     expect(parseScheduledInvoicesCliArgs(['--execute'], {})).toEqual({ dryRun: false });
+  });
+
+  it('5. scheduleMilestonesOnly persists 3 milestones and 2 future outbox jobs with zero Books API or Invoice writes on valid synced deal', async () => {
+    const repo = createInMemoryMilestoneInvoiceRepo();
+    const fetchMock = vi.fn<typeof fetch>(async () => {
+      throw new Error('Zoho Books HTTP request must not be called by scheduleMilestonesOnly');
+    });
+
+    const service = createMilestoneInvoiceService({
+      books: createBooksClient({
+        tokenProvider: makeTokenProvider(),
+        fetchImpl: fetchMock,
+        apiLogWriter: { async write() {} },
+      }),
+      repository: repo,
+      now: () => new Date('2026-11-28T12:00:00.000Z'),
+    });
+
+    const res = await service.scheduleMilestonesOnly({
+      crmDealId: '8626000000268001',
+      correlationId: 'corr-sched-only-1',
+    });
+
+    expect(res.outcome).toBe('SCHEDULED');
+    expect(res.creationOutcome).toBe('NOT_ATTEMPTED');
+    expect(res.dryRun).toBe(false);
+    expect(repo.milestonesByKey.size).toBe(3);
+    expect(repo.outboxByKey.size).toBe(2);
+    expect(repo.outboxByKey.has(buildInvoiceIdempotencyKey('170000552713', '8626000000268001', 'GO_LIVE'))).toBe(true);
+    expect(repo.outboxByKey.has(buildInvoiceIdempotencyKey('170000552713', '8626000000268001', 'FINAL'))).toBe(true);
+    expect(repo.invoicesByKey.size).toBe(0);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    expect(res.scheduledMilestones.map((m) => [m.sequenceOrder, m.milestoneType, m.percentage])).toEqual([
+      [1, 'SIGNING', '50.00'],
+      [2, 'GO_LIVE', '30.00'],
+      [3, 'FINAL', '20.00'],
+    ]);
+  });
+
+  it('6. scheduleMilestonesOnly repeated execution is idempotent and preserves milestone IDs without duplicate rows', async () => {
+    const repo = createInMemoryMilestoneInvoiceRepo();
+    const fetchMock = vi.fn<typeof fetch>();
+
+    const service = createMilestoneInvoiceService({
+      books: createBooksClient({
+        tokenProvider: makeTokenProvider(),
+        fetchImpl: fetchMock,
+        apiLogWriter: { async write() {} },
+      }),
+      repository: repo,
+    });
+
+    const first = await service.scheduleMilestonesOnly({ crmDealId: '8626000000268001' });
+    const firstIds = first.scheduledMilestones.map((m) => m.milestoneId);
+    const outboxIdsFirst = Array.from(repo.outboxByKey.values()).map((o) => o.id);
+
+    const second = await service.scheduleMilestonesOnly({ crmDealId: '8626000000268001' });
+    const secondIds = second.scheduledMilestones.map((m) => m.milestoneId);
+    const outboxIdsSecond = Array.from(repo.outboxByKey.values()).map((o) => o.id);
+
+    expect(repo.milestonesByKey.size).toBe(3);
+    expect(repo.outboxByKey.size).toBe(2);
+    expect(repo.invoicesByKey.size).toBe(0);
+    expect(secondIds).toEqual(firstIds);
+    expect(outboxIdsSecond).toEqual(outboxIdsFirst);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('7. scheduleMilestonesOnly returns BLOCKED_PRECONDITION with zero DB writes when Deal is missing', async () => {
+    const repo = createInMemoryMilestoneInvoiceRepo();
+    const upsertSpy = vi.spyOn(repo, 'upsertMilestone');
+    const outboxSpy = vi.spyOn(repo, 'ensureScheduledOutboxJob');
+    const fetchMock = vi.fn<typeof fetch>();
+
+    const service = createMilestoneInvoiceService({
+      books: createBooksClient({
+        tokenProvider: makeTokenProvider(),
+        fetchImpl: fetchMock,
+        apiLogWriter: { async write() {} },
+      }),
+      repository: repo,
+    });
+
+    const res = await service.scheduleMilestonesOnly({ crmDealId: '9999999999999999' });
+
+    expect(res.outcome).toBe('BLOCKED_PRECONDITION');
+    expect(res.creationOutcome).toBe('NOT_ATTEMPTED');
+    expect(res.scheduledMilestones).toEqual([]);
+    expect(repo.milestonesByKey.size).toBe(0);
+    expect(repo.outboxByKey.size).toBe(0);
+    expect(repo.invoicesByKey.size).toBe(0);
+    expect(upsertSpy).not.toHaveBeenCalled();
+    expect(outboxSpy).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('8. scheduleMilestonesOnly returns BLOCKED_PRECONDITION with zero milestone or outbox writes when Deal is unsynced', async () => {
+    const repo = createInMemoryMilestoneInvoiceRepo();
+    repo.deal.integrationStatus = DealIntegrationStatus.PENDING;
+    const upsertSpy = vi.spyOn(repo, 'upsertMilestone');
+    const outboxSpy = vi.spyOn(repo, 'ensureScheduledOutboxJob');
+    const fetchMock = vi.fn<typeof fetch>();
+
+    const service = createMilestoneInvoiceService({
+      books: createBooksClient({
+        tokenProvider: makeTokenProvider(),
+        fetchImpl: fetchMock,
+        apiLogWriter: { async write() {} },
+      }),
+      repository: repo,
+    });
+
+    const res = await service.scheduleMilestonesOnly({ crmDealId: '8626000000268001' });
+
+    expect(res.outcome).toBe('BLOCKED_PRECONDITION');
+    expect(res.creationOutcome).toBe('NOT_ATTEMPTED');
+    expect(res.blockerReason).toContain('PENDING');
+    expect(repo.milestonesByKey.size).toBe(0);
+    expect(repo.outboxByKey.size).toBe(0);
+    expect(repo.invoicesByKey.size).toBe(0);
+    expect(upsertSpy).not.toHaveBeenCalled();
+    expect(outboxSpy).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('9. scheduleMilestonesOnly returns BLOCKED_PRECONDITION when Zoho Sales Order or Customer Contact ID is missing', async () => {
+    const repoMissingSo = createInMemoryMilestoneInvoiceRepo();
+    repoMissingSo.deal.salesOrders = [];
+    const fetchMock = vi.fn<typeof fetch>();
+
+    const serviceMissingSo = createMilestoneInvoiceService({
+      books: createBooksClient({
+        tokenProvider: makeTokenProvider(),
+        fetchImpl: fetchMock,
+        apiLogWriter: { async write() {} },
+      }),
+      repository: repoMissingSo,
+    });
+
+    const resNoSo = await serviceMissingSo.scheduleMilestonesOnly({
+      crmDealId: '8626000000268001',
+    });
+    expect(resNoSo.outcome).toBe('BLOCKED_PRECONDITION');
+    expect(resNoSo.creationOutcome).toBe('NOT_ATTEMPTED');
+    expect(repoMissingSo.milestonesByKey.size).toBe(0);
+    expect(repoMissingSo.outboxByKey.size).toBe(0);
+
+    const repoMissingContact = createInMemoryMilestoneInvoiceRepo();
+    repoMissingContact.deal.customer.zohoContactId = null;
+
+    const serviceMissingContact = createMilestoneInvoiceService({
+      books: createBooksClient({
+        tokenProvider: makeTokenProvider(),
+        fetchImpl: fetchMock,
+        apiLogWriter: { async write() {} },
+      }),
+      repository: repoMissingContact,
+    });
+
+    const resNoContact = await serviceMissingContact.scheduleMilestonesOnly({
+      crmDealId: '8626000000268001',
+    });
+    expect(resNoContact.outcome).toBe('BLOCKED_PRECONDITION');
+    expect(resNoContact.creationOutcome).toBe('NOT_ATTEMPTED');
+    expect(repoMissingContact.milestonesByKey.size).toBe(0);
+    expect(repoMissingContact.outboxByKey.size).toBe(0);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('10. scheduleDemoMilestones CLI defaults to non-mutating guard and only calls scheduleMilestonesOnly when --execute is passed', async () => {
+    expect(parseScheduleMilestonesCliArgs([], {})).toEqual({
+      execute: false,
+      crmDealId: '8626000000268001',
+    });
+    expect(parseScheduleMilestonesCliArgs(['--execute', '--deal-id=8626000000268001'], {})).toEqual({
+      execute: true,
+      crmDealId: '8626000000268001',
+    });
+
+    const scheduleSpy = vi.fn(async () => ({
+      outcome: 'SCHEDULED' as const,
+      creationOutcome: 'NOT_ATTEMPTED' as const,
+      dryRun: false as const,
+      correlationId: 'cli-corr-1',
+      crmDealId: '8626000000268001',
+      dealId: 'deal_demo_1',
+      taxMode: 'DEMO_SIMULATED_VAT' as const,
+      zohoSalesOrderId: '12406000000006171',
+      zohoContactId: '12406000000009002',
+      scheduledMilestones: [],
+    }));
+    const disconnectSpy = vi.fn(async () => {});
+
+    const skipped = await runScheduleDemoMilestones({
+      execute: false,
+      crmDealId: '8626000000268001',
+      service: { scheduleMilestonesOnly: scheduleSpy },
+      disconnect: disconnectSpy,
+    });
+    expect(skipped).toMatchObject({ executed: false, crmDealId: '8626000000268001' });
+    expect(scheduleSpy).not.toHaveBeenCalled();
+    expect(disconnectSpy).not.toHaveBeenCalled();
+
+    const executed = await runScheduleDemoMilestones({
+      execute: true,
+      crmDealId: '8626000000268001',
+      service: { scheduleMilestonesOnly: scheduleSpy },
+      disconnect: disconnectSpy,
+    });
+    expect(executed).toMatchObject({
+      outcome: 'SCHEDULED',
+      creationOutcome: 'NOT_ATTEMPTED',
+      crmDealId: '8626000000268001',
+    });
+    expect(scheduleSpy).toHaveBeenCalledTimes(1);
+    expect(scheduleSpy).toHaveBeenCalledWith({ crmDealId: '8626000000268001' });
+    expect(disconnectSpy).toHaveBeenCalledTimes(1);
   });
 });
