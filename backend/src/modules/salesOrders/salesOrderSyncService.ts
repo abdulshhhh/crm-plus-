@@ -2063,7 +2063,7 @@ export function createSalesOrderSyncService(
           await completeOutbox(
             OutboxEventStatus.PENDING,
             { ...currentPayload, outcome: 'BLOCKED', taxMode, lastCorrelationId: correlationId },
-            { lastError: reason, nextRetryAt: null }
+            { lastError: reason }
           );
           return {
             outcome: 'BLOCKED_PRECONDITION',
