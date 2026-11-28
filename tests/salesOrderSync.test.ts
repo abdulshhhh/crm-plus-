@@ -876,16 +876,27 @@ describe('Zoho Books Sales Order Synchronization', () => {
 
     expect(parseSalesOrderSyncCliArgs([], {})).toEqual({
       dryRun: true,
+      reconcileOnly: false,
       taxMode: 'NATIVE_UAE_VAT',
     });
     expect(parseSalesOrderSyncCliArgs(['--execute'], { DEMO_TAX_MODE: 'SIMULATED' })).toEqual({
       dryRun: false,
+      reconcileOnly: false,
       taxMode: 'DEMO_SIMULATED_VAT',
     });
     expect(parseSalesOrderSyncCliArgs(['--tax-mode=simulated'], {})).toEqual({
       dryRun: true,
+      reconcileOnly: false,
       taxMode: 'DEMO_SIMULATED_VAT',
     });
+    expect(parseSalesOrderSyncCliArgs(['--reconcile-only'], {})).toEqual({
+      dryRun: false,
+      reconcileOnly: true,
+      taxMode: 'NATIVE_UAE_VAT',
+    });
+    expect(() => parseSalesOrderSyncCliArgs(['--dry-run', '--reconcile-only'], {})).toThrow(
+      '--reconcile-only cannot be combined with --dry-run'
+    );
   });
 
   it('6. handles DEMO_SIMULATED_VAT cleanly: no tax_id/TRN, separate non-tax line item, exact 50/30/20 milestones, no mode mixing, and idempotent reuse', async () => {
