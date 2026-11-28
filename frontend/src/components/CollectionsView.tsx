@@ -108,7 +108,8 @@ export function CollectionsView({
               <table className="w-full text-left text-sm">
                 <thead>
                   <tr className="border-b text-xs uppercase text-slate-500">
-                    <th className="py-2 pr-4">Customer</th>
+                    <th className="py-2 pr-4">Customer &amp; Related Deals</th>
+                    <th className="py-2 pr-4">Oldest Unpaid Invoice</th>
                     <th className="py-2 pr-4 text-right">Current</th>
                     <th className="py-2 pr-4 text-right">1–30 d</th>
                     <th className="py-2 pr-4 text-right">31–60 d</th>
@@ -141,6 +142,41 @@ export function CollectionsView({
                             <div className="pl-5 text-xs text-slate-500">
                               {cust.openInvoiceCount} open · {cust.overdueInvoiceCount} overdue
                             </div>
+                            {cust.relatedDeals.length > 0 && (
+                              <div className="mt-1 flex flex-wrap gap-1.5 pl-5">
+                                {cust.relatedDeals.map((d) => (
+                                  <button
+                                    key={d.crmDealId}
+                                    type="button"
+                                    className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] text-slate-700 hover:border-slate-400 hover:bg-slate-100"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onSelectDeal(d.crmDealId);
+                                    }}
+                                  >
+                                    {d.dealTitle}
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-3 pr-4 text-xs">
+                            {cust.oldestUnpaidInvoice ? (
+                              <div>
+                                <div className="font-medium text-slate-900">
+                                  {cust.oldestUnpaidInvoice.zohoInvoiceNumber ??
+                                    cust.oldestUnpaidInvoice.invoiceId}
+                                </div>
+                                <div className="text-slate-500">
+                                  {cust.oldestUnpaidInvoice.daysPastDue > 0
+                                    ? `${cust.oldestUnpaidInvoice.daysPastDue}d overdue`
+                                    : `Due ${formatShortDate(cust.oldestUnpaidInvoice.dueDate)}`}{' '}
+                                  · {formatCurrency(cust.oldestUnpaidInvoice.unpaidBalance, cust.currency)}
+                                </div>
+                              </div>
+                            ) : (
+                              <span className="text-slate-400">—</span>
+                            )}
                           </td>
                           <td className="py-3 pr-4 text-right tabular-nums">
                             {formatCurrency(cust.current, cust.currency)}
@@ -171,7 +207,7 @@ export function CollectionsView({
 
                         {isExpanded && (
                           <tr className="bg-slate-50/70">
-                            <td colSpan={8} className="px-6 py-4">
+                            <td colSpan={9} className="px-6 py-4">
                               {cust.invoices.length === 0 ? (
                                 <p className="text-xs text-slate-500">
                                   No unpaid open invoices for this customer.

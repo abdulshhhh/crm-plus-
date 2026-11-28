@@ -848,4 +848,310 @@ describe('Task 018 — Reliability Gap Closures & Production Hardening', () => {
       })
     ).toThrow(/Missing required production environment variables/);
   });
+
+  it('5. Assignment API Call Efficiency: verifies exact unchanged reconciliation and duplicate webhook API call counts', async () => {
+    const asOf = new Date('2026-11-28T12:00:00.000Z');
+    const calls: string[] = [];
+
+    const customer = {
+      id: 'cust_eff',
+      name: 'Eff Co',
+      email: null,
+      phone: null,
+      companyName: 'Eff Co',
+      crmCustomerId: 'CRM_C1',
+      zohoContactId: 'BOOKS_C1',
+      taxId: null,
+      currency: 'AED',
+      matchingStatus: CustomerMatchStatus.MATCHED,
+      matchedAt: asOf,
+      matchFailureReason: null,
+      createdAt: asOf,
+      updatedAt: asOf,
+    };
+
+    const payObj = {
+      id: 'pay_eff',
+      zohoPaymentId: 'PAY_EFF',
+      zohoPaymentNumber: 'PAY-EFF',
+      customerId: customer.id,
+      amount: new Prisma.Decimal('20000.00'),
+      unallocatedAmount: new Prisma.Decimal('0.00'),
+      currency: 'AED',
+      paymentDate: asOf,
+      paymentMode: 'banktransfer',
+      referenceNumber: null,
+      status: PaymentStatus.ALLOCATED,
+      idempotencyKey: 'pay:eff',
+      voidedAt: null,
+      lastError: null,
+      createdAt: asOf,
+      updatedAt: asOf,
+    };
+
+    const graph: DealFinancialGraph = {
+      deal: {
+        id: 'deal_eff',
+        crmDealId: 'CRM_DEAL_EFF',
+        customerId: customer.id,
+        title: 'Eff Deal',
+        dealValue: new Prisma.Decimal('120000.00'),
+        vatRate: new Prisma.Decimal('0.00'),
+        vatAmount: new Prisma.Decimal('0.00'),
+        simulatedVatAmount: new Prisma.Decimal('6000.00'),
+        totalAmount: new Prisma.Decimal('126000.00'),
+        taxMode: TaxMode.DEMO_SIMULATED_VAT,
+        currency: 'AED',
+        stage: 'Closed Won',
+        goLiveDate: new Date('2026-12-15T00:00:00.000Z'),
+        closedWonAt: asOf,
+        integrationStatus: DealIntegrationStatus.SYNCED,
+        idempotencyKey: 'deal:eff',
+        lastError: null,
+        createdAt: asOf,
+        updatedAt: asOf,
+        customer,
+        salesOrders: [
+          {
+            id: 'so_eff',
+            zohoSalesOrderId: 'SO_EFF',
+            zohoSalesOrderNumber: 'SO-EFF',
+            dealId: 'deal_eff',
+            subtotalAmount: new Prisma.Decimal('120000.00'),
+            taxAmount: new Prisma.Decimal('0.00'),
+            simulatedVatAmount: new Prisma.Decimal('6000.00'),
+            totalAmount: new Prisma.Decimal('126000.00'),
+            taxMode: TaxMode.DEMO_SIMULATED_VAT,
+            currency: 'AED',
+            status: SalesOrderStatus.OPEN,
+            idempotencyKey: 'so:eff',
+            lastError: null,
+            syncedAt: asOf,
+            createdAt: asOf,
+            updatedAt: asOf,
+          },
+        ],
+        milestones: [],
+      },
+      invoices: [
+        {
+          id: 'inv_eff',
+          zohoInvoiceId: 'INV_EFF',
+          zohoInvoiceNumber: 'INV-EFF',
+          salesOrderId: 'so_eff',
+          milestoneId: null,
+          subtotalAmount: new Prisma.Decimal('60000.00'),
+          taxAmount: new Prisma.Decimal('0.00'),
+          simulatedVatAmount: new Prisma.Decimal('3000.00'),
+          amount: new Prisma.Decimal('63000.00'),
+          balanceDue: new Prisma.Decimal('43000.00'),
+          taxMode: TaxMode.DEMO_SIMULATED_VAT,
+          currency: 'AED',
+          issuedAt: asOf,
+          dueDate: new Date('2026-12-15T00:00:00.000Z'),
+          status: InvoiceStatus.PARTIALLY_PAID,
+          voidedAt: null,
+          voidReason: null,
+          deletedAt: null,
+          deletedReason: null,
+          idempotencyKey: 'inv:eff',
+          lastError: null,
+          createdAt: asOf,
+          updatedAt: asOf,
+          paymentAllocations: [
+            {
+              id: 'alloc_eff',
+              paymentId: payObj.id,
+              invoiceId: 'inv_eff',
+              allocatedAmount: new Prisma.Decimal('20000.00'),
+              currency: 'AED',
+              allocatedAt: asOf,
+              idempotencyKey: 'alloc:eff',
+              createdAt: asOf,
+              updatedAt: asOf,
+              payment: payObj,
+            },
+          ],
+        },
+      ],
+    };
+
+    const events = new Map<string, IntegrationEvent>();
+    events.set('books-webhook:ext:wh_dup_eff', {
+      id: 'evt_dup',
+      source: EventSource.ZOHO_BOOKS,
+      eventType: 'invoice.updated',
+      externalEventId: 'wh_dup_eff',
+      idempotencyKey: 'books-webhook:ext:wh_dup_eff',
+      correlationId: 'c1',
+      payload: {},
+      status: IntegrationEventStatus.PROCESSED,
+      attempts: 1,
+      processedAt: asOf,
+      lastError: null,
+      receivedAt: asOf,
+      createdAt: asOf,
+      updatedAt: asOf,
+    });
+
+    const repo: ReverseSyncRepository = {
+      async findIntegrationEvent(k) {
+        return events.get(k) ?? null;
+      },
+      async findLatestProcessedEntityTimestamp() {
+        return null;
+      },
+      async findRetryableFailedEvents() {
+        return [];
+      },
+      async upsertIntegrationEvent(inp) {
+        const saved = { ...events.get(inp.idempotencyKey), ...inp } as IntegrationEvent;
+        events.set(inp.idempotencyKey, saved);
+        return saved;
+      },
+      async acquireDealSyncLease() {
+        return { acquired: true, holderWorkerId: 'w' };
+      },
+      async releaseDealSyncLease() {},
+      async findTrackedDeals() {
+        return [graph];
+      },
+      async findDealByBooksIdentifiers() {
+        return graph;
+      },
+      async applyReconciledBatch() {},
+    };
+
+    const fetchMock = vi.fn<typeof fetch>(async (url, init) => {
+      const target = String(url);
+      const method = init?.method ?? 'GET';
+      const path = new URL(target).pathname;
+      calls.push(`${method} ${path}`);
+
+      if (path.endsWith('/invoices')) {
+        return new Response(
+          JSON.stringify({
+            code: 0,
+            invoices: [
+              {
+                invoice_id: 'INV_EFF',
+                invoice_number: 'INV-EFF',
+                salesorder_id: 'SO_EFF',
+                customer_id: 'BOOKS_C1',
+                status: 'partially_paid',
+                total: 63000,
+                balance: 43000,
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      if (path.endsWith('/invoices/INV_EFF')) {
+        return new Response(
+          JSON.stringify({
+            code: 0,
+            invoice: {
+              invoice_id: 'INV_EFF',
+              invoice_number: 'INV-EFF',
+              salesorder_id: 'SO_EFF',
+              customer_id: 'BOOKS_C1',
+              status: 'partially_paid',
+              total: 63000,
+              balance: 43000,
+              due_date: '2026-12-15',
+              payments: [{ payment_id: 'PAY_EFF', amount: 20000 }],
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      if (path.endsWith('/customerpayments')) {
+        return new Response(
+          JSON.stringify({
+            code: 0,
+            customerpayments: [
+              {
+                payment_id: 'PAY_EFF',
+                payment_number: 'PAY-EFF',
+                customer_id: 'BOOKS_C1',
+                amount: 20000,
+                unused_amount: 0,
+                invoices: [{ invoice_id: 'INV_EFF', amount_applied: 20000 }],
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      if (path.endsWith('/customerpayments/PAY_EFF')) {
+        return new Response(
+          JSON.stringify({
+            code: 0,
+            payment: {
+              payment_id: 'PAY_EFF',
+              payment_number: 'PAY-EFF',
+              customer_id: 'BOOKS_C1',
+              amount: 20000,
+              unused_amount: 0,
+              date: '2026-11-28',
+              invoices: [{ invoice_id: 'INV_EFF', amount_applied: 20000 }],
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      if (path.endsWith('/Deals/CRM_DEAL_EFF') && method === 'GET') {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: 'CRM_DEAL_EFF',
+                Stage: 'Closed Won',
+                Amount: 120000,
+                Integration_Status: 'synced',
+                Zoho_sales_order_id: 'SO_EFF',
+                Sales_Order_Total: 126000,
+                total_invoiced: 63000,
+                Total_Collected: 20000,
+                Unpaid_Invoiced_Amount: 43000,
+                Uninvoiced_Amount: 63000,
+                Overdue_Amount: 0,
+                Invoiced_Percentage: 50,
+                Collected_Percentage: 15.87,
+                next_due_date: '2026-12-15',
+              },
+            ],
+          }),
+          { status: 200 }
+        );
+      }
+      throw new Error(`Unexpected call: ${method} ${path}`);
+    });
+
+    const service = createBooksReverseSyncService({
+      crm: createCrmClient({ tokenProvider: makeTokenProvider(), fetchImpl: fetchMock, apiLogWriter: { async write() {} } }),
+      books: createBooksClient({ tokenProvider: makeTokenProvider(), fetchImpl: fetchMock, apiLogWriter: { async write() {} } }),
+      repository: repo,
+      now: () => asOf,
+    });
+
+    // Duplicate webhook triggers zero Zoho CRM / Books API calls
+    const dup = await service.handleBooksWebhook({
+      headers: { 'x-zoho-webhook-id': 'wh_dup_eff' },
+      query: {},
+      body: { event_type: 'invoice.updated', event_id: 'wh_dup_eff', invoice: { invoice_id: 'INV_EFF' } },
+      rawBody: '{}',
+      verifySignature: false,
+    });
+    expect(dup.outcome).toBe('DUPLICATE_EVENT');
+    expect(calls).toHaveLength(0);
+
+    // Unchanged scheduled reconciliation consumes 4 Books GETs + 1 CRM GET and 0 PUT/POST calls
+    const rec = await service.runScheduledReconciliation({ dryRun: false, checkCrmDrift: true });
+    expect(rec.dealsChanged).toBe(0);
+    expect(rec.crmUpdatesPerformed).toBe(0);
+    expect(calls).toHaveLength(5);
+    expect(calls.filter((c) => c.startsWith('PUT ') || c.startsWith('POST '))).toHaveLength(0);
+  });
 });

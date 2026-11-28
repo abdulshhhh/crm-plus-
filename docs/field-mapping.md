@@ -12,15 +12,15 @@ This document specifies every field mapped between **Zoho CRM (UAE)**, **Postgre
 
 ## 2. CRM Accounts & Contacts -> Zoho Books Contacts
 
-| CRM Source Field | PostgreSQL (`Customer`) | Zoho Books Target (`contacts`) | Notes |
-|---|---|---|---|
-| `Accounts.id` | `crmCustomerId` (unique) | External correlation in DB | Checked first in matching rule 1 |
-| `Accounts.Account_Name` | `name`, `companyName` | `contact_name`, `company_name` | Normalized company matching (candidate only) |
-| `Accounts.TRN` / `Tax_ID` | `taxId` | `gst_no` / tax ID field (when present) | Exact match rule 2 when available |
-| `Contacts.First_Name`, `Last_Name` | Primary contact snapshot | `contact_persons[0].first_name`, `last_name` | Attached on customer creation |
-| `Contacts.Email`, `Phone` | `email`, `phone` | `contact_persons[0].email`, `phone` | Masked/redacted in logs & UI |
-| Default Org Currency | `currency` (`AED`) | `currency_code` (`AED`) | Enforced UAE org currency |
-| — | `zohoContactId` (unique) | `contact.contact_id` | Stored upon verified create/match |
+| CRM Source Field | PostgreSQL (`Customer`) | Zoho Books Target (`contacts`) | Owning System | Sync Direction | Notes |
+|---|---|---|---|---|---|
+| `Accounts.id` | `crmCustomerId` (unique) | External correlation in DB | Zoho CRM | `CRM → DB` | Checked first in matching rule 1 |
+| `Accounts.Account_Name` | `name`, `companyName` | `contact_name`, `company_name` | Zoho CRM | `CRM → DB → Books` | Normalized company matching (candidate only) |
+| `Accounts.TRN` / `Tax_ID` | `taxId` | `gst_no` / tax ID field (when present) | Zoho CRM | `CRM → DB → Books` | Exact match rule 2 when available |
+| `Contacts.First_Name`, `Last_Name` | Primary contact snapshot | `contact_persons[0].first_name`, `last_name` | Zoho CRM | `CRM → Books` | Attached on customer creation |
+| `Contacts.Email`, `Phone` | `email`, `phone` | `contact_persons[0].email`, `phone` | Zoho CRM | `CRM → DB → Books` | Masked/redacted in logs & UI |
+| Default Org Currency | `currency` (`AED`) | `currency_code` (`AED`) | Zoho Books Org | `DB → Books` | Enforced UAE org currency |
+| — | `zohoContactId` (unique) | `contact.contact_id` | Zoho Books | `Books → DB` | Stored upon verified create/match |
 
 ---
 
@@ -65,17 +65,17 @@ The integration **never infers or guesses** a Zoho Books Item. Unmapped or inact
 
 ## 5. Zoho Books Payments -> CRM Integration-Owned Deal Fields
 
-| Metric / Field | CRM Deal API Name (`Deals`) | Owner | Computation Rule (`Prisma.Decimal`) |
-|---|---|---|---|
-| Sync Status | `Integration_Status` | Integration | `"synced"` (exact lowercase picklist value verified via metadata) |
-| Sales Order ID | `Zoho_sales_order_id` | Integration | `SalesOrder.zohoSalesOrderId` (`12406000000006171`) |
-| Sales Order Total | `Sales_Order_Total` | Integration | Gross SO total (`126000`) |
-| Total Invoiced | `total_invoiced` | Integration | Sum of active non-`VOID`, non-`DELETED` invoices |
-| Total Collected | `Total_Collected` | Integration | Sum of non-`VOID` `PaymentAllocation.allocatedAmount` linked to this Deal |
-| Unpaid Invoiced | `Unpaid_Invoiced_Amount` | Integration | `sum(invoice.amount - allocated)` across active invoices |
-| Uninvoiced Amount | `Uninvoiced_Amount` | Integration | `max(0, Sales_Order_Total - total_invoiced)` |
-| Overdue Amount | `Overdue_Amount` | Integration | Unpaid balance of active invoices where `dueDate < todayUTC` |
-| Invoiced % | `Invoiced_Percentage` | Integration | `round(total_invoiced / Sales_Order_Total * 100, 2)` |
-| Collected % | `Collected_Percentage` | Integration | `round(Total_Collected / Sales_Order_Total * 100, 2)` |
-| Next Due Date | `next_due_date` | Integration | Earliest unpaid invoice `dueDate`, else earliest `NOT_INVOICED` milestone `dueDate` |
-| Last Sync Time | `last_synced_at` | Integration | UTC ISO-8601 without milliseconds (`YYYY-MM-DDTHH:mm:ssZ`) |
+| Metric / Field | CRM Deal API Name (`Deals`) | Owner | Sync Direction | Computation Rule (`Prisma.Decimal`) |
+|---|---|---|---|---|
+| Sync Status | `Integration_Status` | Integration | `Books / DB → CRM` | `"synced"` (exact lowercase picklist value verified via metadata) |
+| Sales Order ID | `Zoho_sales_order_id` | Integration | `Books → DB → CRM` | `SalesOrder.zohoSalesOrderId` (`12406000000006171`) |
+| Sales Order Total | `Sales_Order_Total` | Integration | `Books → DB → CRM` | Gross SO total (`126000`) |
+| Total Invoiced | `total_invoiced` | Integration | `Books → DB → CRM` | Sum of active non-`VOID`, non-`DELETED` invoices |
+| Total Collected | `Total_Collected` | Integration | `Books → DB → CRM` | Sum of non-`VOID` `PaymentAllocation.allocatedAmount` linked to this Deal |
+| Unpaid Invoiced | `Unpaid_Invoiced_Amount` | Integration | `Books → DB → CRM` | `sum(invoice.amount - allocated)` across active invoices |
+| Uninvoiced Amount | `Uninvoiced_Amount` | Integration | `Books → DB → CRM` | `max(0, Sales_Order_Total - total_invoiced)` |
+| Overdue Amount | `Overdue_Amount` | Integration | `Books → DB → CRM` | Unpaid balance of active invoices where `dueDate < todayUTC` |
+| Invoiced % | `Invoiced_Percentage` | Integration | `Books → DB → CRM` | `round(total_invoiced / Sales_Order_Total * 100, 2)` |
+| Collected % | `Collected_Percentage` | Integration | `Books → DB → CRM` | `round(Total_Collected / Sales_Order_Total * 100, 2)` |
+| Next Due Date | `next_due_date` | Integration | `Books → DB → CRM` | Earliest unpaid invoice `dueDate`, else earliest `NOT_INVOICED` milestone `dueDate` |
+| Last Sync Time | `last_synced_at` | Integration | `Books → DB → CRM` | UTC ISO-8601 without milliseconds (`YYYY-MM-DDTHH:mm:ssZ`) |

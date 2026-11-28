@@ -92,6 +92,19 @@ export interface CustomerCollectionsAgingRow extends AgingBuckets {
   currency: string;
   openInvoiceCount: number;
   overdueInvoiceCount: number;
+  oldestUnpaidInvoice: {
+    invoiceId: string;
+    zohoInvoiceNumber: string | null;
+    crmDealId: string;
+    dealTitle: string;
+    dueDate: string | null;
+    daysPastDue: number;
+    unpaidBalance: string;
+  } | null;
+  relatedDeals: Array<{
+    crmDealId: string;
+    dealTitle: string;
+  }>;
   invoices: Array<{
     invoiceId: string;
     zohoInvoiceId: string | null;
@@ -315,23 +328,55 @@ export function computeCollectionsAging(params: {
   }
 
   const customers: CustomerCollectionsAgingRow[] = Array.from(customerMap.values())
-    .map((c) => ({
-      customerId: c.customerId,
-      customerName: c.customerName,
-      crmCustomerId: c.crmCustomerId,
-      zohoContactId: c.zohoContactId,
-      currency: c.currency,
-      openInvoiceCount: c.openInvoiceCount,
-      overdueInvoiceCount: c.overdueInvoiceCount,
-      current: c.current.toFixed(2),
-      days1To30: c.days1To30.toFixed(2),
-      days31To60: c.days31To60.toFixed(2),
-      days61To90: c.days61To90.toFixed(2),
-      days90Plus: c.days90Plus.toFixed(2),
-      totalOutstanding: c.totalOutstanding.toFixed(2),
-      totalOverdue: c.totalOverdue.toFixed(2),
-      invoices: c.invoices,
-    }))
+    .map((c) => {
+      const sortedByOldest = [...c.invoices].sort((a, b) => {
+        if (b.daysPastDue !== a.daysPastDue) return b.daysPastDue - a.daysPastDue;
+        if (a.dueDate && b.dueDate) return a.dueDate.localeCompare(b.dueDate);
+        if (a.dueDate) return -1;
+        if (b.dueDate) return 1;
+        return a.invoiceId.localeCompare(b.invoiceId);
+      });
+      const oldest = sortedByOldest[0] ?? null;
+      const dealMap = new Map<string, string>();
+      for (const inv of c.invoices) {
+        if (!dealMap.has(inv.crmDealId)) {
+          dealMap.set(inv.crmDealId, inv.dealTitle);
+        }
+      }
+
+      return {
+        customerId: c.customerId,
+        customerName: c.customerName,
+        crmCustomerId: c.crmCustomerId,
+        zohoContactId: c.zohoContactId,
+        currency: c.currency,
+        openInvoiceCount: c.openInvoiceCount,
+        overdueInvoiceCount: c.overdueInvoiceCount,
+        oldestUnpaidInvoice: oldest
+          ? {
+              invoiceId: oldest.invoiceId,
+              zohoInvoiceNumber: oldest.zohoInvoiceNumber,
+              crmDealId: oldest.crmDealId,
+              dealTitle: oldest.dealTitle,
+              dueDate: oldest.dueDate,
+              daysPastDue: oldest.daysPastDue,
+              unpaidBalance: oldest.unpaidBalance,
+            }
+          : null,
+        relatedDeals: Array.from(dealMap.entries()).map(([crmDealId, dealTitle]) => ({
+          crmDealId,
+          dealTitle,
+        })),
+        current: c.current.toFixed(2),
+        days1To30: c.days1To30.toFixed(2),
+        days31To60: c.days31To60.toFixed(2),
+        days61To90: c.days61To90.toFixed(2),
+        days90Plus: c.days90Plus.toFixed(2),
+        totalOutstanding: c.totalOutstanding.toFixed(2),
+        totalOverdue: c.totalOverdue.toFixed(2),
+        invoices: c.invoices,
+      };
+    })
     .sort((a, b) => Number(b.totalOutstanding) - Number(a.totalOutstanding));
 
   return {

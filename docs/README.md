@@ -13,6 +13,8 @@ See the root [README.md](../README.md) for full setup, local execution, demo wal
 - [assignment-scenario-answers.md](assignment-scenario-answers.md) — Detailed implementation answers to all 7 edge-case assignment questions
 - [scenario-verification-matrix.md](scenario-verification-matrix.md) — 20-scenario verification matrix & live/simulated status
 - [api-efficiency-report.md](api-efficiency-report.md) — Measured `ApiLog` efficiency breakdown and call-reduction safeguards
+- [demo-walkthrough.md](demo-walkthrough.md) — Production callback URLs, reviewer access guide, walkthrough script, and 3–5 min video plan
+- [zero-cost-deployment.md](zero-cost-deployment.md) — ₹0 Vercel + Render + Neon fallback deployment blueprint & tradeoffs
 
 ## Historical Task Verification Logs
 

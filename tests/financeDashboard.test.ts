@@ -382,6 +382,18 @@ describe('Finance dashboard aggregations, collections aging, logs, and event ret
     expect(demoRow?.totalOverdue).toBe('0.00');
     // Voided invoice is excluded
     expect(demoRow?.openInvoiceCount).toBe(1);
+    expect(demoRow?.oldestUnpaidInvoice).toMatchObject({
+      zohoInvoiceNumber: 'INV-000001',
+      crmDealId: '8626000000268001',
+      unpaidBalance: '43000.00',
+    });
+    expect(demoRow?.relatedDeals).toEqual([
+      { crmDealId: '8626000000268001', dealTitle: 'Complyance ERP Implementation — Demo' },
+    ]);
+
+    const horizonRow = aging.customers.find((c) => c.customerId === 'cust_b');
+    expect(horizonRow?.oldestUnpaidInvoice?.zohoInvoiceNumber).toBe('INV-B4');
+    expect(horizonRow?.oldestUnpaidInvoice?.daysPastDue).toBeGreaterThan(90);
 
     const overview = buildFinanceOverview({
       graphs: fixture.graphs,

@@ -167,7 +167,14 @@ export function DealsView({ deals, loading, error, onSelectDeal }: DealsViewProp
                         {formatCurrency(deal.uninvoicedAmount, deal.currency)}
                       </td>
                       <td className="py-3 pr-4 text-xs text-slate-600">
-                        {formatShortDate(deal.nextDueDate)}
+                        <div>{formatShortDate(deal.nextDueDate)}</div>
+                        {Number(deal.overdueAmount) > 0 ? (
+                          <div className="mt-0.5 font-medium text-red-700">
+                            Overdue {formatCurrency(deal.overdueAmount, deal.currency)}
+                          </div>
+                        ) : (
+                          <div className="mt-0.5 text-emerald-700">Current</div>
+                        )}
                       </td>
                       <td className="py-3 pr-4">
                         <StatusBadge status={deal.integrationStatus} />

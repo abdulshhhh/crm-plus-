@@ -78,6 +78,19 @@ export interface CustomerCollectionsAgingRow {
   currency: string;
   openInvoiceCount: number;
   overdueInvoiceCount: number;
+  oldestUnpaidInvoice: {
+    invoiceId: string;
+    zohoInvoiceNumber: string | null;
+    crmDealId: string;
+    dealTitle: string;
+    dueDate: string | null;
+    daysPastDue: number;
+    unpaidBalance: string;
+  } | null;
+  relatedDeals: Array<{
+    crmDealId: string;
+    dealTitle: string;
+  }>;
   current: string;
   days1To30: string;
   days31To60: string;
