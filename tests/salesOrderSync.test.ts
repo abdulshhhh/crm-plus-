@@ -788,6 +788,14 @@ describe('Zoho Books Sales Order Synchronization', () => {
 
     const fetchMock = makeStandardFetchMock({
       booksSalesOrderHandler: async (url, init) => {
+        // The service now performs a pre-create lookup. Return an immediate
+        // empty result so this concurrency test isolates lease behavior.
+        if (init?.method === 'GET' && url.includes('/books/v3/salesorders?')) {
+          return new Response(
+            JSON.stringify({ code: 0, message: 'success', salesorders: [] }),
+            { status: 200 }
+          );
+        }
         if (init?.method === 'POST') {
           postCount += 1;
           await new Promise((r) => setTimeout(r, 15));
