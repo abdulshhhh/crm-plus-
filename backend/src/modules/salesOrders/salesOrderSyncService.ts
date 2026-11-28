@@ -327,6 +327,35 @@ function toPrismaTaxMode(mode: TaxModeValue): TaxMode {
   return mode === 'DEMO_SIMULATED_VAT' ? TaxMode.DEMO_SIMULATED_VAT : TaxMode.NATIVE_UAE_VAT;
 }
 
+function salesOrderLinesMatchPlan(
+  actualLines: BooksSalesOrderRecord['lineItems'],
+  expectedLines: CreateBooksSalesOrderPayload['line_items']
+): boolean {
+  if (actualLines.length !== expectedLines.length) return false;
+
+  const remaining = [...actualLines];
+  for (const expected of expectedLines) {
+    const expectedName = (expected.name ?? expected.description ?? '').trim().toLowerCase();
+    const index = remaining.findIndex((actual) => {
+      if (expected.item_id) return actual.itemId === expected.item_id;
+      return (actual.name ?? '').trim().toLowerCase() === expectedName;
+    });
+    if (index < 0) return false;
+
+    const [actual] = remaining.splice(index, 1);
+    if (
+      Math.abs(Number(actual.quantity) - Number(expected.quantity)) > 0.0001 ||
+      Math.abs(Number(actual.rate) - Number(expected.rate)) > 0.01 ||
+      (expected.tax_id
+        ? actual.taxId !== expected.tax_id
+        : Boolean(actual.taxId))
+    ) {
+      return false;
+    }
+  }
+  return remaining.length === 0;
+}
+
 function mapBooksSalesOrderStatus(status: string | null | undefined): SalesOrderStatus {
   const normalized = (status ?? '').trim().toLowerCase();
   if (normalized === 'draft') return SalesOrderStatus.DRAFT;
@@ -2036,9 +2065,11 @@ export function createSalesOrderSyncService(
             !verifiedSo ||
             verifiedSo.customerId !== plan.customer.zohoContactId ||
             verifiedSo.referenceNumber !== input.crmDealId ||
-            Math.abs(Number(verifiedSo.total) - Number(plan.totalDecimal.toFixed(2))) > 0.01
+            (verifiedSo.currencyCode ?? '').toUpperCase() !== plan.financials.currency.toUpperCase() ||
+            Math.abs(Number(verifiedSo.total) - Number(plan.totalDecimal.toFixed(2))) > 0.01 ||
+            !salesOrderLinesMatchPlan(verifiedSo.lineItems ?? [], plan.payload.line_items)
           ) {
-            const reason = 'An existing Books Sales Order matched the reference but failed customer/reference/total verification; no new order was created.';
+            const reason = 'An existing Books Sales Order matched the reference but failed customer/reference/currency/total/line-item verification; no new order was created.';
             await completeOutbox(
               OutboxEventStatus.FAILED,
               { ...currentPayload, outcome: 'BLOCKED', taxMode, lastCorrelationId: correlationId },
