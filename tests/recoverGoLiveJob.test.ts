@@ -1023,4 +1023,307 @@ describe('One-off GO_LIVE outbox recovery CLI & safety guards', () => {
       lastError: null,
     });
   });
+
+  it('7. handles unrelated original-deal invoices, detail linkage fallback, pagination, target-SO duplicates, exact references, and ambiguous linkage safely', async () => {
+    const apiLogWriter: ApiLogWriter = { async write() {} };
+
+    // A. Production case: Zoho listInvoices?salesorder_id=12406000000009030 ignores filter and returns
+    // INV-000001 (8626000000268001-SIGNING) with salesorder_id omitted on list summary + INV-000002.
+    // Detail endpoint resolves INV-000001 -> salesorder_id=12406000000006171 -> safely excluded.
+    {
+      const fx = createFixtureRecords();
+      const repo = createInMemoryRecoveryRepo({
+        outbox: fx.outbox,
+        milestone: fx.milestone,
+        invoiceByKey: fx.invoice,
+      });
+      const detailCalls: string[] = [];
+      const fetchMock = vi.fn<typeof fetch>(async (url) => {
+        const target = String(url);
+        if (target.includes('reference_number=8626000000271003-GO_LIVE')) {
+          return new Response(
+            JSON.stringify({
+              code: 0,
+              message: 'success',
+              invoices: [],
+              page_context: { has_more_page: false },
+            }),
+            { status: 200 }
+          );
+        }
+        if (target.includes('salesorder_id=12406000000009030')) {
+          return new Response(
+            JSON.stringify({
+              code: 0,
+              message: 'success',
+              invoices: [
+                {
+                  invoice_id: '12406000000006180',
+                  invoice_number: 'INV-000001',
+                  reference_number: '8626000000268001-SIGNING',
+                  customer_id: '12406000000009002',
+                  status: 'partially_paid',
+                  total: 63000,
+                },
+                {
+                  invoice_id: '12406000000009040',
+                  invoice_number: 'INV-000002',
+                  reference_number: '8626000000271003-SIGNING',
+                  salesorder_id: '12406000000009030',
+                  customer_id: '12406000000009020',
+                  status: 'sent',
+                  total: 63000,
+                },
+              ],
+              page_context: { has_more_page: false },
+            }),
+            { status: 200 }
+          );
+        }
+        if (target.includes('/books/v3/invoices/12406000000006180')) {
+          detailCalls.push('12406000000006180');
+          return new Response(
+            JSON.stringify({
+              code: 0,
+              message: 'success',
+              invoice: {
+                invoice_id: '12406000000006180',
+                invoice_number: 'INV-000001',
+                reference_number: '8626000000268001-SIGNING',
+                salesorder_id: '12406000000006171',
+                customer_id: '12406000000009002',
+                status: 'partially_paid',
+                total: 63000,
+                line_items: [],
+                payments: [],
+              },
+            }),
+            { status: 200 }
+          );
+        }
+        throw new Error(`Unexpected call: ${target}`);
+      });
+
+      const books = createBooksClient({
+        tokenProvider: makeTokenProvider(),
+        fetchImpl: fetchMock,
+        apiLogWriter,
+      });
+
+      const dry = await createGoLiveOutboxRecoveryRunner({ repository: repo, books }).run({
+        execute: false,
+      });
+      expect(dry.outcome).toBe('DRY_RUN_RECOVERY_PLANNED');
+      expect(detailCalls).toEqual(['12406000000006180']);
+
+      const exec = await createGoLiveOutboxRecoveryRunner({ repository: repo, books }).run({
+        execute: true,
+      });
+      expect(exec.outcome).toBe('RECOVERED');
+      expect(exec.changed).toBe(true);
+    }
+
+    // B. Genuine duplicate on target Sales Order 12406000000009030 -> must ABORT
+    {
+      const fx = createFixtureRecords();
+      const repo = createInMemoryRecoveryRepo({
+        outbox: fx.outbox,
+        milestone: fx.milestone,
+        invoiceByKey: fx.invoice,
+      });
+      const { books } = makeBooksFetchMock({
+        soInvoices: [
+          {
+            invoice_id: '12406000000009040',
+            invoice_number: 'INV-000002',
+            reference_number: '8626000000271003-SIGNING',
+            salesorder_id: '12406000000009030',
+            customer_id: '12406000000009020',
+            status: 'sent',
+            total: 63000,
+          },
+          {
+            invoice_id: '12406000000009088',
+            invoice_number: 'INV-000003',
+            reference_number: 'MANUAL-GO-LIVE-REF',
+            salesorder_id: '12406000000009030',
+            customer_id: '12406000000009020',
+            status: 'draft',
+            total: 37800,
+          },
+        ],
+      });
+      const res = await createGoLiveOutboxRecoveryRunner({ repository: repo, books }).run({
+        execute: true,
+      });
+      expect(res.outcome).toBe('ABORTED_EXISTING_ZOHO_INVOICE');
+      expect(res.abortReason).toContain('INV-000003');
+      expect(repo.txCalls).toBe(0);
+    }
+
+    // C. Paginated exact reference match on page 2 -> must paginate and ABORT
+    {
+      const fx = createFixtureRecords();
+      const repo = createInMemoryRecoveryRepo({
+        outbox: fx.outbox,
+        milestone: fx.milestone,
+        invoiceByKey: fx.invoice,
+      });
+      const fetchMock = vi.fn<typeof fetch>(async (url) => {
+        const target = String(url);
+        if (target.includes('reference_number=8626000000271003-GO_LIVE')) {
+          const parsed = new URL(target);
+          const page = Number(parsed.searchParams.get('page') ?? '1');
+          if (page === 1) {
+            return new Response(
+              JSON.stringify({
+                code: 0,
+                message: 'success',
+                invoices: [
+                  {
+                    invoice_id: '12406000000006180',
+                    invoice_number: 'INV-000001',
+                    reference_number: '8626000000268001-SIGNING',
+                    salesorder_id: '12406000000006171',
+                    customer_id: '12406000000009002',
+                    status: 'sent',
+                  },
+                ],
+                page_context: { has_more_page: true },
+              }),
+              { status: 200 }
+            );
+          }
+          return new Response(
+            JSON.stringify({
+              code: 0,
+              message: 'success',
+              invoices: [
+                {
+                  invoice_id: '12406000000009099',
+                  invoice_number: 'INV-000004',
+                  reference_number: '8626000000271003-GO_LIVE',
+                  salesorder_id: '12406000000009030',
+                  customer_id: '12406000000009020',
+                  status: 'sent',
+                },
+              ],
+              page_context: { has_more_page: false },
+            }),
+            { status: 200 }
+          );
+        }
+        return new Response(
+          JSON.stringify({ code: 0, message: 'success', invoices: [], page_context: { has_more_page: false } }),
+          { status: 200 }
+        );
+      });
+      const books = createBooksClient({
+        tokenProvider: makeTokenProvider(),
+        fetchImpl: fetchMock,
+        apiLogWriter,
+      });
+      const res = await createGoLiveOutboxRecoveryRunner({ repository: repo, books }).run({
+        execute: true,
+      });
+      expect(res.outcome).toBe('ABORTED_EXISTING_ZOHO_INVOICE');
+      expect(res.abortReason).toContain('INV-000004');
+      expect(repo.txCalls).toBe(0);
+    }
+
+    // D. Missing or ambiguous linkage even after detail lookup -> ABORT rather than assume
+    {
+      const fx = createFixtureRecords();
+      const repo = createInMemoryRecoveryRepo({
+        outbox: fx.outbox,
+        milestone: fx.milestone,
+        invoiceByKey: fx.invoice,
+      });
+      const fetchMock = vi.fn<typeof fetch>(async (url) => {
+        const target = String(url);
+        if (target.includes('reference_number=8626000000271003-GO_LIVE')) {
+          return new Response(JSON.stringify({ code: 0, message: 'success', invoices: [] }), {
+            status: 200,
+          });
+        }
+        if (target.includes('salesorder_id=12406000000009030')) {
+          return new Response(
+            JSON.stringify({
+              code: 0,
+              message: 'success',
+              invoices: [
+                {
+                  invoice_id: '12406000000009998',
+                  invoice_number: 'INV-000099',
+                  reference_number: 'UNLINKED-REF',
+                  customer_id: '12406000000009020',
+                  status: 'draft',
+                },
+              ],
+            }),
+            { status: 200 }
+          );
+        }
+        if (target.includes('/books/v3/invoices/12406000000009998')) {
+          return new Response(
+            JSON.stringify({
+              code: 0,
+              message: 'success',
+              invoice: {
+                invoice_id: '12406000000009998',
+                invoice_number: 'INV-000099',
+                reference_number: 'UNLINKED-REF',
+                // salesorder_id still omitted!
+                customer_id: '12406000000009020',
+                status: 'draft',
+                line_items: [],
+                payments: [],
+              },
+            }),
+            { status: 200 }
+          );
+        }
+        throw new Error(`Unexpected call: ${target}`);
+      });
+      const books = createBooksClient({
+        tokenProvider: makeTokenProvider(),
+        fetchImpl: fetchMock,
+        apiLogWriter,
+      });
+      const res = await createGoLiveOutboxRecoveryRunner({ repository: repo, books }).run({
+        execute: true,
+      });
+      expect(res.outcome).toBe('ABORTED_BOOKS_VERIFICATION_FAILED');
+      expect(res.abortReason).toContain('missing salesorder_id');
+      expect(repo.txCalls).toBe(0);
+    }
+
+    // E. Ambiguous: target deal reference attached to unexpected salesorder_id -> ABORT
+    {
+      const fx = createFixtureRecords();
+      const repo = createInMemoryRecoveryRepo({
+        outbox: fx.outbox,
+        milestone: fx.milestone,
+        invoiceByKey: fx.invoice,
+      });
+      const { books } = makeBooksFetchMock({
+        soInvoices: [
+          {
+            invoice_id: '12406000000009997',
+            invoice_number: 'INV-000098',
+            reference_number: '8626000000271003-SIGNING',
+            salesorder_id: '12406000000006171',
+            customer_id: '12406000000009020',
+            status: 'sent',
+          },
+        ],
+      });
+      const res = await createGoLiveOutboxRecoveryRunner({ repository: repo, books }).run({
+        execute: true,
+      });
+      expect(res.outcome).toBe('ABORTED_BOOKS_VERIFICATION_FAILED');
+      expect(res.abortReason).toContain('unexpected salesorder_id=12406000000006171');
+      expect(repo.txCalls).toBe(0);
+    }
+  });
 });

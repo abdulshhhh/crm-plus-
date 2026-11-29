@@ -1330,9 +1330,11 @@ export function createBooksClient(deps: {
           return {
             data: records,
             recordCount: records.length,
+            hasMorePage: Boolean(payload.page_context?.has_more_page),
             logSummary: {
               providerCode: payload.code,
               recordCount: records.length,
+              hasMorePage: Boolean(payload.page_context?.has_more_page),
             },
           };
         },

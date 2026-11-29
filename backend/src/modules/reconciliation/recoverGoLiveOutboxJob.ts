@@ -344,8 +344,121 @@ export interface GoLiveRecoveryReport {
 
 export type GoLiveRecoveryBooksClient = Pick<
   ReturnType<typeof createBooksClient>,
-  'getOrganizationId' | 'listInvoices'
+  'getOrganizationId' | 'listInvoices' | 'getInvoiceById'
 >;
+
+const INVOICE_LIST_PER_PAGE = 200;
+const INVOICE_LIST_MAX_PAGES = 20;
+
+async function listAllInvoicesPaginated(
+  books: GoLiveRecoveryBooksClient,
+  filters: { referenceNumber?: string; salesOrderId?: string },
+  correlationId: string
+): Promise<BooksInvoiceRecord[]> {
+  const all: BooksInvoiceRecord[] = [];
+  for (let page = 1; page <= INVOICE_LIST_MAX_PAGES; page += 1) {
+    const res = await books.listInvoices(
+      { ...filters, perPage: INVOICE_LIST_PER_PAGE, page },
+      { correlationId }
+    );
+    all.push(...res.data);
+
+    const more = res.hasMorePage === true || res.data.length >= INVOICE_LIST_PER_PAGE;
+    if (!more) {
+      return all;
+    }
+  }
+
+  throw new Error(
+    `Zoho Books invoices pagination exceeded ${INVOICE_LIST_MAX_PAGES} pages (${INVOICE_LIST_PER_PAGE}/page); aborting rather than truncating verification`
+  );
+}
+
+type InvoiceClassification =
+  | { kind: 'ALLOWED_SIGNING_ON_TARGET_SO'; invoice: BooksInvoiceRecord }
+  | { kind: 'UNRELATED_OTHER_SALES_ORDER'; invoice: BooksInvoiceRecord }
+  | { kind: 'EXISTING_ZOHO_INVOICE'; invoice: BooksInvoiceRecord; reason: string }
+  | { kind: 'INSUFFICIENT_LINKAGE'; invoice: BooksInvoiceRecord; reason: string };
+
+async function resolveAndClassifyBooksInvoice(params: {
+  rawInvoice: BooksInvoiceRecord;
+  books: GoLiveRecoveryBooksClient;
+  target: TargetRecoveryConfig;
+  targetSalesOrderId: string;
+  correlationId: string;
+}): Promise<InvoiceClassification> {
+  let resolved = params.rawInvoice;
+  if (!resolved.invoiceId) {
+    return {
+      kind: 'INSUFFICIENT_LINKAGE',
+      invoice: resolved,
+      reason: 'Zoho Books returned an invoice summary without an invoice_id.',
+    };
+  }
+
+  // Exact target GO_LIVE reference check does not wait for SO enrichment
+  if (resolved.referenceNumber === params.target.referenceNumber) {
+    return {
+      kind: 'EXISTING_ZOHO_INVOICE',
+      invoice: resolved,
+      reason: `${resolved.invoiceNumber ?? resolved.invoiceId} (id=${resolved.invoiceId}, ref=${resolved.referenceNumber}, salesorder_id=${resolved.salesOrderId ?? 'null'}, status=${resolved.status ?? 'unknown'})`,
+    };
+  }
+
+  // Zoho Books /invoices list responses may omit salesorder_id or reference_number;
+  // fetch the authoritative invoice detail whenever either linkage field is absent.
+  if (!resolved.salesOrderId || !resolved.referenceNumber) {
+    const detailRes = await params.books.getInvoiceById(resolved.invoiceId, {
+      correlationId: params.correlationId,
+    });
+    if (!detailRes.data) {
+      return {
+        kind: 'INSUFFICIENT_LINKAGE',
+        invoice: resolved,
+        reason: `Invoice ${resolved.invoiceNumber ?? resolved.invoiceId} (id=${resolved.invoiceId}) returned null from Zoho detail lookup.`,
+      };
+    }
+    resolved = detailRes.data;
+  }
+
+  if (resolved.referenceNumber === params.target.referenceNumber) {
+    return {
+      kind: 'EXISTING_ZOHO_INVOICE',
+      invoice: resolved,
+      reason: `${resolved.invoiceNumber ?? resolved.invoiceId} (id=${resolved.invoiceId}, ref=${resolved.referenceNumber}, salesorder_id=${resolved.salesOrderId ?? 'null'}, status=${resolved.status ?? 'unknown'})`,
+    };
+  }
+
+  if (!resolved.salesOrderId || !resolved.referenceNumber) {
+    return {
+      kind: 'INSUFFICIENT_LINKAGE',
+      invoice: resolved,
+      reason: `Invoice ${resolved.invoiceNumber ?? resolved.invoiceId} (id=${resolved.invoiceId}) is missing salesorder_id (${resolved.salesOrderId ?? 'null'}) or reference_number (${resolved.referenceNumber ?? 'null'}) even after detail lookup; refusing to guess.`,
+    };
+  }
+
+  const expectedSigningRef = `${params.target.crmDealId}-SIGNING`;
+  if (resolved.salesOrderId === params.targetSalesOrderId) {
+    if (resolved.referenceNumber === expectedSigningRef) {
+      return { kind: 'ALLOWED_SIGNING_ON_TARGET_SO', invoice: resolved };
+    }
+    return {
+      kind: 'EXISTING_ZOHO_INVOICE',
+      invoice: resolved,
+      reason: `${resolved.invoiceNumber ?? resolved.invoiceId} (id=${resolved.invoiceId}, ref=${resolved.referenceNumber}, salesorder_id=${resolved.salesOrderId}, status=${resolved.status ?? 'unknown'})`,
+    };
+  }
+
+  if (resolved.referenceNumber.startsWith(`${params.target.crmDealId}-`)) {
+    return {
+      kind: 'INSUFFICIENT_LINKAGE',
+      invoice: resolved,
+      reason: `Invoice ${resolved.invoiceNumber ?? resolved.invoiceId} (id=${resolved.invoiceId}) carries target deal reference ${resolved.referenceNumber} under unexpected salesorder_id=${resolved.salesOrderId} (expected ${params.targetSalesOrderId}).`,
+    };
+  }
+
+  return { kind: 'UNRELATED_OTHER_SALES_ORDER', invoice: resolved };
+}
 
 function isAlreadyRecoveredState(
   records: LoadedRecoveryRecords,
@@ -682,18 +795,20 @@ export function createGoLiveOutboxRecoveryRunner(
           });
         }
 
-        const [byRefRes, bySoRes] = await Promise.all([
-          books.listInvoices(
-            { referenceNumber: target.referenceNumber, perPage: 50 },
-            { correlationId }
+        const [byRefAll, bySoAll] = await Promise.all([
+          listAllInvoicesPaginated(
+            books,
+            { referenceNumber: target.referenceNumber },
+            correlationId
           ),
-          books.listInvoices(
-            { salesOrderId: salesOrder.zohoSalesOrderId!, perPage: 200 },
-            { correlationId }
+          listAllInvoicesPaginated(
+            books,
+            { salesOrderId: salesOrder.zohoSalesOrderId! },
+            correlationId
           ),
         ]);
-        refInvoices = byRefRes.data;
-        soInvoices = bySoRes.data;
+        refInvoices = byRefAll;
+        soInvoices = bySoAll;
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         return buildAbortedReport({
@@ -711,24 +826,44 @@ export function createGoLiveOutboxRecoveryRunner(
 
       const combinedMap = new Map<string, BooksInvoiceRecord>();
       for (const inv of [...refInvoices, ...soInvoices]) {
-        combinedMap.set(inv.invoiceId, inv);
+        const key = inv.invoiceId || `missing-id:${combinedMap.size}`;
+        combinedMap.set(key, inv);
       }
 
-      const unexpectedBooksInvoices = Array.from(combinedMap.values()).filter((inv) => {
-        if (inv.referenceNumber === target.referenceNumber) {
-          return true;
-        }
-        const isExpectedSigning = inv.referenceNumber === `${target.crmDealId}-SIGNING`;
-        return !isExpectedSigning;
-      });
+      const duplicateReasons: string[] = [];
+      const linkageFailureReasons: string[] = [];
 
-      if (unexpectedBooksInvoices.length > 0) {
-        const summary = unexpectedBooksInvoices
-          .map(
-            (inv) =>
-              `${inv.invoiceNumber ?? inv.invoiceId} (id=${inv.invoiceId}, ref=${inv.referenceNumber ?? 'null'}, status=${inv.status ?? 'unknown'})`
-          )
-          .join('; ');
+      try {
+        for (const rawInvoice of combinedMap.values()) {
+          const classified = await resolveAndClassifyBooksInvoice({
+            rawInvoice,
+            books,
+            target,
+            targetSalesOrderId: salesOrder.zohoSalesOrderId!,
+            correlationId,
+          });
+          if (classified.kind === 'EXISTING_ZOHO_INVOICE') {
+            duplicateReasons.push(classified.reason);
+          } else if (classified.kind === 'INSUFFICIENT_LINKAGE') {
+            linkageFailureReasons.push(classified.reason);
+          }
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        return buildAbortedReport({
+          dryRun,
+          outcome: 'ABORTED_BOOKS_VERIFICATION_FAILED',
+          correlationId,
+          target,
+          records: initialRecords,
+          booksOrgId,
+          refChecked: refInvoices.length,
+          soChecked: soInvoices.length,
+          reason: `Unable to reliably verify Zoho Books invoice linkage details: ${msg}`,
+        });
+      }
+
+      if (duplicateReasons.length > 0) {
         return buildAbortedReport({
           dryRun,
           outcome: 'ABORTED_EXISTING_ZOHO_INVOICE',
@@ -738,7 +873,21 @@ export function createGoLiveOutboxRecoveryRunner(
           booksOrgId,
           refChecked: refInvoices.length,
           soChecked: soInvoices.length,
-          reason: `Existing Zoho Books invoice(s) already detected for milestone/Sales Order: ${summary}`,
+          reason: `Existing Zoho Books invoice(s) already detected for milestone/Sales Order: ${duplicateReasons.join('; ')}`,
+        });
+      }
+
+      if (linkageFailureReasons.length > 0) {
+        return buildAbortedReport({
+          dryRun,
+          outcome: 'ABORTED_BOOKS_VERIFICATION_FAILED',
+          correlationId,
+          target,
+          records: initialRecords,
+          booksOrgId,
+          refChecked: refInvoices.length,
+          soChecked: soInvoices.length,
+          reason: `Ambiguous or incomplete Zoho Books invoice linkage: ${linkageFailureReasons.join('; ')}`,
         });
       }
 

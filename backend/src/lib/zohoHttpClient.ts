@@ -36,6 +36,7 @@ export interface ZohoRequestOptions<T> {
   ) => {
     data: T;
     recordCount: number;
+    hasMorePage?: boolean;
     logSummary: Record<string, unknown>;
   };
 }
@@ -51,6 +52,7 @@ export interface ZohoGetResponse<T> {
   tokenRefreshed: boolean;
   organizationId: string | null;
   recordCount: number;
+  hasMorePage?: boolean;
   data: T;
 }
 
@@ -390,6 +392,7 @@ export function createZohoHttpClient(deps: {
           tokenRefreshed,
           organizationId: tokenResult.organizationId,
           recordCount: validated.recordCount,
+          ...(validated.hasMorePage !== undefined ? { hasMorePage: validated.hasMorePage } : {}),
           data: validated.data,
         };
       } catch (error) {
