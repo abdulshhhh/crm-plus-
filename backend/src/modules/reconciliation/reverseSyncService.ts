@@ -3,6 +3,7 @@ import { OAuthProvider, EventSource, IntegrationEventStatus, InvoiceStatus, Mile
 import { env } from '../../config/env';
 import { prisma } from '../../lib/prisma';
 import { redactErrorMessage, redactSensitiveData } from '../../lib/redaction';
+import { runWithZohoLogContext } from '../../lib/zohoHttpClient';
 import { createZohoQuotaGuard, zohoQuotaGuard, type ZohoQuotaGuard } from '../../lib/zohoQuotaGuard';
 import { AppError } from '../../middleware/errorHandler';
 import {
@@ -334,9 +335,9 @@ function inferMilestoneTypeFromReference(
 ): MilestoneType | null {
   if (!referenceNumber) return null;
   const upper = referenceNumber.toUpperCase();
-  if (upper.endsWith('-SIGNING')) return MilestoneType.SIGNING;
-  if (upper.endsWith('-GO_LIVE')) return MilestoneType.GO_LIVE;
-  if (upper.endsWith('-FINAL')) return MilestoneType.FINAL;
+  if (/-SIGNING(?:-REISSUE(?:-\d+)?)?$/.test(upper)) return MilestoneType.SIGNING;
+  if (/-GO_LIVE(?:-REISSUE(?:-\d+)?)?$/.test(upper)) return MilestoneType.GO_LIVE;
+  if (/-FINAL(?:-REISSUE(?:-\d+)?)?$/.test(upper)) return MilestoneType.FINAL;
   return null;
 }
 
@@ -1215,6 +1216,9 @@ export function createBooksReverseSyncService(
     organizationId: string;
     checkCrmDrift?: boolean;
   }): Promise<DealReconciliationResult> {
+    return runWithZohoLogContext(
+      { dealId: params.graph.deal.id, crmDealId: params.graph.deal.crmDealId },
+      async () => {
     const { graph, dryRun, correlationId, organizationId } = params;
     const primarySo = graph.deal.salesOrders.find((so) => Boolean(so.zohoSalesOrderId));
     if (!primarySo?.zohoSalesOrderId) {
@@ -1899,6 +1903,8 @@ export function createBooksReverseSyncService(
       metrics,
       ...(shouldUpdateCrm ? { crmUpdatePayload } : {}),
     };
+      }
+    );
   }
 
   /**

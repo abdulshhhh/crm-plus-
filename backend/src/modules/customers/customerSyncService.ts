@@ -171,6 +171,18 @@ export interface CustomerRepository {
       matchReason: string;
     }>
   ): Promise<CustomerMatchCandidate[]>;
+  listAmbiguousCustomers?: () => Promise<
+    Array<Customer & { matchCandidates: CustomerMatchCandidate[] }>
+  >;
+  resolveMatchCandidate?: (params: {
+    customerId: string;
+    crmAccountId: string;
+    candidateZohoContactId: string;
+    organizationId: string;
+    resolvedBy: string | null;
+    notes: string | null;
+    now: Date;
+  }) => Promise<Customer>;
 }
 
 export function buildCustomerIdempotencyKey(
@@ -409,6 +421,81 @@ export const prismaCustomerRepository: CustomerRepository = {
         saved.push(row);
       }
       return saved;
+    });
+  },
+
+  listAmbiguousCustomers() {
+    return prisma.customer.findMany({
+      where: { matchingStatus: CustomerMatchStatus.AMBIGUOUS },
+      include: {
+        matchCandidates: {
+          where: { status: MatchCandidateStatus.PENDING },
+          orderBy: [{ matchScore: 'desc' }, { createdAt: 'asc' }],
+        },
+      },
+      orderBy: { updatedAt: 'desc' },
+    });
+  },
+
+  async resolveMatchCandidate(params) {
+    return prisma.$transaction(async (tx) => {
+      const idempotencyKey = buildCustomerIdempotencyKey(
+        params.organizationId,
+        params.crmAccountId
+      );
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('books_customer_sync'::text), hashtext(${idempotencyKey}::text))`;
+
+      await tx.customerMatchCandidate.updateMany({
+        where: {
+          customerId: params.customerId,
+          candidateZohoContactId: params.candidateZohoContactId,
+          status: MatchCandidateStatus.PENDING,
+        },
+        data: {
+          status: MatchCandidateStatus.APPROVED,
+          resolvedBy: params.resolvedBy,
+          resolvedAt: params.now,
+          resolutionNotes: params.notes,
+        },
+      });
+
+      await tx.customerMatchCandidate.updateMany({
+        where: {
+          customerId: params.customerId,
+          candidateZohoContactId: { not: params.candidateZohoContactId },
+          status: MatchCandidateStatus.PENDING,
+        },
+        data: {
+          status: MatchCandidateStatus.REJECTED,
+          resolvedBy: params.resolvedBy,
+          resolvedAt: params.now,
+          resolutionNotes: params.notes ?? 'Superseded by manual candidate selection',
+        },
+      });
+
+      const updated = await tx.customer.update({
+        where: { id: params.customerId },
+        data: {
+          zohoContactId: params.candidateZohoContactId,
+          matchingStatus: CustomerMatchStatus.MANUALLY_RESOLVED,
+          matchedAt: params.now,
+          matchFailureReason: null,
+        },
+      });
+
+      await tx.outboxEvent.updateMany({
+        where: { idempotencyKey },
+        data: {
+          status: OutboxEventStatus.COMPLETED,
+          processedAt: params.now,
+          lastError: null,
+          lockedBy: null,
+          lockedAt: null,
+          lockExpiresAt: null,
+        },
+      });
+
+      return updated;
     });
   },
 };
@@ -1837,6 +1924,101 @@ export function createCustomerSyncService(
         idempotencyKey,
         lease,
       });
+    },
+
+    async listAmbiguousCustomers() {
+      if (!repository.listAmbiguousCustomers) return [];
+      const rows = await repository.listAmbiguousCustomers();
+      return rows.map((c) => ({
+        customerId: c.id,
+        crmAccountId: c.crmCustomerId,
+        name: c.companyName ?? c.name,
+        matchingStatus: c.matchingStatus,
+        matchFailureReason: c.matchFailureReason,
+        candidates: c.matchCandidates.map((m) => ({
+          candidateZohoContactId: m.candidateZohoContactId,
+          candidateName: m.candidateName,
+          matchScore: m.matchScore.toString(),
+          matchReason: m.matchReason,
+          status: m.status,
+        })),
+      }));
+    },
+
+    async resolveCustomerMatch(input: {
+      crmAccountId: string;
+      candidateZohoContactId: string;
+      resolvedBy?: string;
+      notes?: string;
+      correlationId?: string;
+    }) {
+      const correlationId = input.correlationId ?? crypto.randomUUID();
+      const customer = await repository.findByCrmCustomerId(input.crmAccountId.trim());
+      if (!customer) {
+        throw new AppError(
+          `Customer for CRM Account ${input.crmAccountId} was not found`,
+          404,
+          'CUSTOMER_NOT_FOUND'
+        );
+      }
+      if (customer.matchingStatus !== CustomerMatchStatus.AMBIGUOUS) {
+        throw new AppError(
+          `Customer ${input.crmAccountId} has status ${customer.matchingStatus}, expected AMBIGUOUS`,
+          409,
+          'CUSTOMER_NOT_AMBIGUOUS'
+        );
+      }
+
+      const pending = await repository.findCandidatesByCustomerId(customer.id);
+      const selected = pending.find(
+        (c) => c.candidateZohoContactId === input.candidateZohoContactId.trim()
+      );
+      if (!selected) {
+        throw new AppError(
+          `Pending match candidate ${input.candidateZohoContactId} not found for CRM Account ${input.crmAccountId}`,
+          404,
+          'MATCH_CANDIDATE_NOT_FOUND'
+        );
+      }
+
+      const remoteContact = await books
+        .getContactById(selected.candidateZohoContactId, { correlationId })
+        .catch(() => null);
+      if (!remoteContact?.data) {
+        throw new AppError(
+          `Zoho Books contact ${selected.candidateZohoContactId} could not be verified`,
+          422,
+          'BOOKS_CONTACT_NOT_FOUND'
+        );
+      }
+
+      if (!repository.resolveMatchCandidate) {
+        throw new AppError(
+          'Customer match resolution repository is not configured',
+          500,
+          'MATCH_RESOLUTION_UNAVAILABLE'
+        );
+      }
+
+      const organizationId = await books.getOrganizationId(correlationId);
+      const updated = await repository.resolveMatchCandidate({
+        customerId: customer.id,
+        crmAccountId: input.crmAccountId.trim(),
+        candidateZohoContactId: selected.candidateZohoContactId,
+        organizationId,
+        resolvedBy: input.resolvedBy?.trim() || 'operator',
+        notes: input.notes?.trim() || null,
+        now: now(),
+      });
+
+      return {
+        resolved: true,
+        correlationId,
+        customerId: updated.id,
+        crmAccountId: updated.crmCustomerId,
+        zohoContactId: updated.zohoContactId,
+        matchingStatus: updated.matchingStatus,
+      };
     },
   };
 }

@@ -285,7 +285,9 @@ export function DealDetailView({
             </div>
           </div>
           <div className="rounded-md border bg-slate-50 p-3">
-            <div className="text-xs text-slate-500">Unpaid / Uninvoiced</div>
+            <div className="text-xs text-slate-500">
+              Unpaid ({deal.outstandingInvoiceCount} open) / Uninvoiced
+            </div>
             <div className="mt-1 font-semibold tabular-nums">
               {formatCurrency(deal.unpaidInvoicedAmount, currency)} /{' '}
               {formatCurrency(deal.uninvoicedAmount, currency)}

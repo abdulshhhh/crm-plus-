@@ -6,6 +6,7 @@ import { disconnectPrisma } from './lib/prisma';
 import { getRedisConnectionOptions } from './lib/redis';
 import { zohoQuotaGuard } from './lib/zohoQuotaGuard';
 import { milestoneInvoiceService } from './modules/invoices/milestoneInvoiceService';
+import { closedWonSyncService } from './modules/reconciliation/closedWonSyncService';
 import { outboxRecoveryService } from './modules/reconciliation/outboxRecoveryService';
 import { booksReverseSyncService } from './modules/reconciliation/reverseSyncService';
 
@@ -64,7 +65,11 @@ export async function startWorker(
       if (booksQuota.isPaused) {
         return { skippedDueToQuotaPause: true, resetAt: booksQuota.resetAt };
       }
-      return milestoneInvoiceService.processDueScheduledInvoices({ dryRun: false });
+      const closedWon = await closedWonSyncService.processPendingClosedWonDeals();
+      const scheduledInvoices = await milestoneInvoiceService.processDueScheduledInvoices({
+        dryRun: false,
+      });
+      return { closedWon, scheduledInvoices };
     },
     { connection }
   );

@@ -481,6 +481,7 @@ model ApiLog {
   id             String        @id @default(cuid())
   provider       OAuthProvider
   dealId         String?
+  crmDealId      String?
   correlationId  String
   idempotencyKey String?
   method         String
@@ -499,6 +500,7 @@ model ApiLog {
 
   @@index([provider, createdAt])
   @@index([dealId])
+  @@index([crmDealId])
   @@index([correlationId])
   @@index([responseStatus])
   @@index([isSuccess])

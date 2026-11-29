@@ -8,9 +8,12 @@ import {
   type OutboxEvent,
 } from '@prisma/client';
 import { Prisma } from '@prisma/client';
+import request from 'supertest';
 import { describe, expect, it, vi } from 'vitest';
+import { createApp } from '../backend/src/app';
 import type { ApiLogWriter } from '../backend/src/lib/apiLogWriter';
 import type { TokenProvider } from '../backend/src/lib/zohoHttpClient';
+import { createApiAuthMiddleware } from '../backend/src/middleware/auth';
 import { createBooksClient } from '../backend/src/modules/books/booksClient';
 import { createCrmClient } from '../backend/src/modules/crm/crmClient';
 import {
@@ -19,6 +22,7 @@ import {
   parseCustomerOutboxPayload,
   type CustomerRepository,
 } from '../backend/src/modules/customers/customerSyncService';
+import { createFinanceRouter } from '../backend/src/modules/finance/finance.routes';
 import { parseCustomerSyncCliArgs } from '../backend/src/scripts/syncDemoCustomer';
 
 function makeTokenProvider(
@@ -1258,5 +1262,129 @@ describe('Zoho Books Customer Synchronization', () => {
     expect(() => parseCustomerSyncCliArgs(['--account-id='], {})).toThrow(
       '--account-id requires a non-empty value'
     );
+  });
+
+  it('10. supports authorized manual resolution of AMBIGUOUS customer match candidates', async () => {
+    const repo = createInMemoryCustomerRepo();
+    const ambCustomer: Customer = {
+      id: 'cust_amb_resolve',
+      name: 'Emerald Energy Engineering',
+      email: null,
+      phone: null,
+      companyName: 'Emerald Energy Engineering',
+      crmCustomerId: 'crm_acc_amb_1',
+      zohoContactId: null,
+      taxId: null,
+      currency: 'AED',
+      matchingStatus: CustomerMatchStatus.AMBIGUOUS,
+      matchedAt: null,
+      matchFailureReason: 'Multiple candidates',
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+    repo.customersByCrmId.set('crm_acc_amb_1', ambCustomer);
+    const cands: CustomerMatchCandidate[] = [
+      {
+        id: 'cand_1',
+        customerId: ambCustomer.id,
+        candidateZohoContactId: 'b_cand_1',
+        candidateName: 'Emerald Energy Engineering - Branch A',
+        candidateEmail: null,
+        candidateTaxId: null,
+        matchScore: new Prisma.Decimal('85.00'),
+        matchReason: 'multiple_normalized_company_name_candidates',
+        status: MatchCandidateStatus.PENDING,
+        resolvedBy: null,
+        resolvedAt: null,
+        resolutionNotes: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+      {
+        id: 'cand_2',
+        customerId: ambCustomer.id,
+        candidateZohoContactId: 'b_cand_2',
+        candidateName: 'Emerald Energy Engineering - Branch B',
+        candidateEmail: null,
+        candidateTaxId: null,
+        matchScore: new Prisma.Decimal('85.00'),
+        matchReason: 'multiple_normalized_company_name_candidates',
+        status: MatchCandidateStatus.PENDING,
+        resolvedBy: null,
+        resolvedAt: null,
+        resolutionNotes: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      },
+    ];
+    repo.candidatesByCustomerId.set(ambCustomer.id, cands);
+
+    repo.listAmbiguousCustomers = async () => [
+      { ...ambCustomer, matchCandidates: cands.filter((c) => c.status === MatchCandidateStatus.PENDING) },
+    ];
+    repo.resolveMatchCandidate = async (params) => {
+      for (const c of cands) {
+        c.status =
+          c.candidateZohoContactId === params.candidateZohoContactId
+            ? MatchCandidateStatus.APPROVED
+            : MatchCandidateStatus.REJECTED;
+        c.resolvedBy = params.resolvedBy;
+        c.resolvedAt = params.now;
+      }
+      ambCustomer.zohoContactId = params.candidateZohoContactId;
+      ambCustomer.matchingStatus = CustomerMatchStatus.MANUALLY_RESOLVED;
+      ambCustomer.matchedAt = params.now;
+      ambCustomer.matchFailureReason = null;
+      return ambCustomer;
+    };
+
+    const fetchMock = vi.fn<typeof fetch>(async (url) => {
+      if (String(url).includes('/books/v3/contacts/b_cand_1')) {
+        return new Response(
+          JSON.stringify({
+            code: 0,
+            message: 'success',
+            contact: { contact_id: 'b_cand_1', contact_name: 'Emerald Energy Engineering - Branch A', status: 'active' },
+          }),
+          { status: 200 }
+        );
+      }
+      throw new Error(`Unexpected call: ${url}`);
+    });
+
+    const service = createCustomerSyncService({
+      crm: createCrmClient({ tokenProvider: makeTokenProvider(), fetchImpl: fetchMock, apiLogWriter }),
+      books: createBooksClient({ tokenProvider: makeTokenProvider(), fetchImpl: fetchMock, apiLogWriter }),
+      repository: repo,
+    });
+
+    const app = request(
+      createApp({
+        financeRouter: createFinanceRouter({
+          customerSync: service,
+          authMiddleware: createApiAuthMiddleware(() => 'op-secret'),
+        }),
+      })
+    );
+
+    const listRes = await app.get('/api/finance/customers/ambiguous');
+    expect(listRes.status).toBe(200);
+    expect(listRes.body.items).toHaveLength(1);
+    expect(listRes.body.items[0].candidates).toHaveLength(2);
+
+    const unauth = await app
+      .post('/api/finance/customers/crm_acc_amb_1/resolve-match')
+      .send({ candidateZohoContactId: 'b_cand_1' });
+    expect(unauth.status).toBe(401);
+
+    const resolved = await app
+      .post('/api/finance/customers/crm_acc_amb_1/resolve-match')
+      .set('Authorization', 'Bearer op-secret')
+      .send({ candidateZohoContactId: 'b_cand_1', resolvedBy: 'finance-lead' });
+    expect(resolved.status).toBe(200);
+    expect(resolved.body.matchingStatus).toBe(CustomerMatchStatus.MANUALLY_RESOLVED);
+    expect(resolved.body.zohoContactId).toBe('b_cand_1');
+    expect(cands[0].status).toBe(MatchCandidateStatus.APPROVED);
+    expect(cands[1].status).toBe(MatchCandidateStatus.REJECTED);
   });
 });

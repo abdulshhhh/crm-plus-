@@ -10,6 +10,7 @@ import {
   type ZohoQuotaGuard,
 } from '../../lib/zohoQuotaGuard';
 import { milestoneInvoiceService } from '../invoices/milestoneInvoiceService';
+import { closedWonSyncService } from './closedWonSyncService';
 import { outboxRecoveryService } from './outboxRecoveryService';
 import { booksReverseSyncService } from './reverseSyncService';
 
@@ -82,6 +83,7 @@ export interface TickLockRepository {
 export interface ScheduledJobsServiceDeps {
   lockRepository: TickLockRepository;
   quotaGuard: Pick<ZohoQuotaGuard, 'getStatus'>;
+  processPendingClosedWonDeals?: typeof closedWonSyncService.processPendingClosedWonDeals;
   processDueScheduledInvoices: typeof milestoneInvoiceService.processDueScheduledInvoices;
   recoverUnknownOutboxJobs: typeof outboxRecoveryService.recoverUnknownOutboxJobs;
   runScheduledReconciliation: typeof booksReverseSyncService.runScheduledReconciliation;
@@ -179,6 +181,9 @@ export function createScheduledJobsService(
   const quotaGuard =
     deps.quotaGuard ??
     (env.isTest ? createZohoQuotaGuard({ persistToStore: false }) : zohoQuotaGuard);
+  const processClosedWonDeals =
+    deps.processPendingClosedWonDeals ??
+    (deps.lockRepository ? undefined : closedWonSyncService.processPendingClosedWonDeals);
   const processDueScheduledInvoices =
     deps.processDueScheduledInvoices ?? milestoneInvoiceService.processDueScheduledInvoices;
   const recoverUnknownOutboxJobs =
@@ -245,6 +250,13 @@ export function createScheduledJobsService(
 
       const booksQuota = await quotaGuard.getStatus(OAuthProvider.ZOHO_BOOKS);
       const crmQuota = await quotaGuard.getStatus(OAuthProvider.CRM);
+
+      if (!dryRun && !booksQuota.isPaused && !crmQuota.isPaused && processClosedWonDeals) {
+        await processClosedWonDeals({ correlationId }).catch((err) => {
+          const msg = sanitizeStepError(err, 'Async Closed Won processing failed');
+          console.error(`[jobs-tick] closedWonSync failed (${correlationId}): ${msg}`);
+        });
+      }
 
       let dueMilestoneInvoices: ScheduledJobsTickResult['steps']['dueMilestoneInvoices'];
       const t1 = Date.now();

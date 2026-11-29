@@ -94,6 +94,14 @@ export function OverviewView({
   ];
 
   const pausedQuotas = (overview.quotaStatus ?? []).filter((q) => q.isPaused);
+  const op = overview.operatorSummary;
+  const hasOperatorAttention =
+    op &&
+    (op.pendingOutboxJobs > 0 ||
+      op.failedOutboxJobs > 0 ||
+      op.failedWebhookEvents > 0 ||
+      op.dealsOnHoldCount > 0 ||
+      op.ambiguousCustomersCount > 0);
 
   return (
     <div className="space-y-6">
@@ -108,6 +116,32 @@ export function OverviewView({
                 {q.provider}: {q.reason ?? 'Rate limited'} (resets at {q.resetAt ?? 'cooldown expiry'})
               </div>
             ))}
+          </div>
+        </div>
+      )}
+
+      {/* Operator Action & Queue Visibility Strip */}
+      {hasOperatorAttention && op && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="font-semibold">Operator Attention:</span>
+            {op.pendingOutboxJobs > 0 && <span>{op.pendingOutboxJobs} pending job(s)</span>}
+            {op.failedOutboxJobs > 0 && <span>{op.failedOutboxJobs} failed job(s)</span>}
+            {op.failedWebhookEvents > 0 && <span>{op.failedWebhookEvents} failed webhook(s)</span>}
+            {op.dealsOnHoldCount > 0 && <span>{op.dealsOnHoldCount} deal(s) ON_HOLD</span>}
+            {op.ambiguousCustomersCount > 0 && (
+              <span>{op.ambiguousCustomersCount} ambiguous customer match(es)</span>
+            )}
+          </div>
+          <div className="flex gap-2">
+            {op.dealsOnHoldCount > 0 && (
+              <Button variant="outline" size="sm" onClick={() => onNavigateTab('deals')}>
+                Review Deals
+              </Button>
+            )}
+            <Button variant="outline" size="sm" onClick={() => onNavigateTab('logs')}>
+              Inspect Logs &amp; Events
+            </Button>
           </div>
         </div>
       )}

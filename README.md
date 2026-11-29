@@ -256,3 +256,41 @@ docker compose -f docker-compose.prod.yml --env-file .env.prod ps
 
 - **Zero Browser Secrets & Redacted Telemetry:** `INTERNAL_API_KEY` and OAuth credentials never enter Vite bundles; `ApiLog` and `IntegrationEvent` scrub headers, tokens, secrets, emails, phones, and tax IDs ([docs/security-and-reliability.md](docs/security-and-reliability.md)).
 - [docs/architecture.md](docs/architecture.md) · [docs/sequence-diagrams.md](docs/sequence-diagrams.md) · [docs/field-mapping.md](docs/field-mapping.md) · [docs/assignment-scenario-answers.md](docs/assignment-scenario-answers.md) · [docs/milestone-scheduling.md](docs/milestone-scheduling.md) · [docs/books-webhooks-and-reconciliation.md](docs/books-webhooks-and-reconciliation.md) · [docs/scenario-verification-matrix.md](docs/scenario-verification-matrix.md) · [docs/api-efficiency-report.md](docs/api-efficiency-report.md) · [docs/demo-walkthrough.md](docs/demo-walkthrough.md)
+
+---
+
+## 13. Phase 3 & Phase 4 Specifications, Scenarios & Measured API Call Counts
+
+### Financial Metric & Collections Aging Definitions
+- **Deal Metrics (`computeDealFinancialMetrics` in `backend/src/modules/payments/paymentSyncService.ts`):**
+  - Excludes `VOID`, `DELETED`, and `FAILED` invoices; sums only `PaymentAllocation.allocatedAmount` from non-`VOID` payments (unapplied `UNAPPLIED` payments never count as deal collections).
+  - `Invoiced % = totalInvoiced / salesOrderTotal * 100` (`0.00` when `salesOrderTotal <= 0`).
+  - `Collected % = totalCollected / salesOrderTotal * 100` (`0.00` when `salesOrderTotal <= 0`).
+  - `Unpaid Invoiced = totalInvoiced - totalCollected`.
+  - `Uninvoiced = max(0, salesOrderTotal - totalInvoiced)`.
+  - `Outstanding Invoice Count` counts active invoices with `invUnpaid > 0`; `Next Due Date` uses the earliest open invoice due date (or next `NOT_INVOICED` milestone due date if none are open).
+  - Simulated non-tax charges (`DEMO_SIMULATED_VAT`) are separated from `actualTaxAmount` and never labeled as statutory UAE VAT.
+- **Collections Aging (`computeCollectionsAging` in `backend/src/modules/finance/dashboardService.ts`):**
+  - Uses remaining `balanceDue` (excluding `VOID`, `DELETED`, `FAILED`, and `balanceDue <= 0`) across 5 UTC day buckets: `Current` (`<= 0d`), `1–30d`, `31–60d`, `61–90d`, `90+d`.
+  - Exposes customer name, `collectionStatus` (`CURRENT` / `OVERDUE` / `CRITICAL_90_PLUS`), related CRM deals + Sales Order references, invoice references, original amount, `collectedAmount`, `unpaidBalance`, due date, days overdue, and `oldestUnpaidInvoice`.
+
+### Recovery, Quota & Seven Assignment Scenarios
+Implemented across `closedWonSyncService.ts`, `dealLifecycleService.ts`, `reverseSyncService.ts`, `outboxRecoveryService.ts`, `zohoQuotaGuard.ts`, and `zohoHttpClient.ts` (verified via automated tests in `tests/phase3And4Assignment.test.ts` with mocked Zoho HTTP/DB repositories):
+1. **6-Hour Books Outage at Month-End:** `POST /api/webhooks/zoho-crm` enqueues `CRM_DEAL_CLOSED_WON_SYNC` (`HTTP 202`) without blocking CRM; outages schedule bounded backoff (`60s`–`900s`) in `OutboxEvent` and resume cleanly once Books recovers with zero duplicate SO/invoices.
+2. **Deal Reopened After First Invoice:** Preserves issued invoices/payments, places deal `ON_HOLD` and future milestones on hold (`OutboxEvent -> FAILED`), and blocks future invoicing until operator resolution (`APPROVE_CONTINUATION` or `CANCEL_FUTURE_MILESTONES`).
+3. **Deal Amount Changed After SO Creation:** Computes `amountDelta` and `affectedUninvoicedAmount`, holds future milestones (`ON_HOLD`), preserves original SO/issued invoices, and supports controlled `APPROVE_CONTINUATION` with `revisedSubtotalAmount` updating only `NOT_INVOICED` milestones under existing idempotency keys.
+4. **Duplicate / Out-of-Order Events & Crash Recovery:** `IntegrationEvent` + `OutboxEvent` deduplication, timestamp ordering (`STALE_EVENT`), `pg_advisory_xact_lock`, and write-ahead `UNKNOWN` reconciliation prevent duplicate writes.
+5. **Invoice Voided & Reissued:** Marks voided invoice `VOID` (balance removed from active collections, history retained, stale webhooks ignored) and tracks controlled replacement invoices (`-REISSUE`) without double-counting.
+6. **One Payment Across Multiple Invoices / Deals:** `resolveAllOwningGraphs` + `reconcileDealGraphInternal` allocate exact `amount_applied` per invoice/deal and exclude unapplied/reversed amounts.
+7. **Daily Zoho API Limit Reached:** `zohoQuotaGuard` trips on `429` / daily limit errors, honors `Retry-After`, pauses workers (`skippedDueToQuotaPause`), prevents retry storms, surfaces quota alerts in `OverviewView`, and resumes after `resetAt`.
+
+### Audit Logging (`ApiLog.crmDealId`)
+- `ApiLog` stores both nullable `dealId` (FK to `Deal`) and `crmDealId` (migration `20261129022200_add_apilog_crm_deal_id`), populated via `runWithZohoLogContext({ crmDealId })` so initial pre-Deal CRM calls are immediately traceable and searchable in `/api/finance/logs` and Deal Detail.
+
+### Measured API Call Counts (Controlled Test Lifecycle)
+Measured from `ZohoHttpClient` -> `ApiLogWriter` entries in `tests/phase3And4Assignment.test.ts` (`NATIVE_UAE_VAT` single-deal lifecycle: `Closed Won` webhook + duplicate webhook + transient `503` retry on Books `GET /contacts` + Customer match + SO create + 3 milestone invoices + 1 payment + first reconciliation + unchanged second reconciliation):
+- **Lifecycle total:** `32` external calls (`6` CRM + `26` Zoho Books; `1` transient `503` retry on `GET /books/v3/contacts`).
+- **Duplicate `Closed Won` webhook:** `0` external API calls (deduplicated in PostgreSQL).
+- **First reconciliation (`runScheduledReconciliation`):** `7` calls (`1` CRM `PUT` metrics update).
+- **Unchanged second reconciliation:** `6` read-only Books `GET` calls, **`0` CRM `PUT` writes**, **`0` duplicate Books `POST` mutations**.
+- *(Note: Counts above are from controlled automated Vitest runs with mocked Zoho HTTP responses, not live EC2 webhook execution.)*

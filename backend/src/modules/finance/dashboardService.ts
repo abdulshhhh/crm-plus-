@@ -92,6 +92,7 @@ export interface CustomerCollectionsAgingRow extends AgingBuckets {
   currency: string;
   openInvoiceCount: number;
   overdueInvoiceCount: number;
+  collectionStatus: 'CURRENT' | 'OVERDUE' | 'CRITICAL_90_PLUS';
   oldestUnpaidInvoice: {
     invoiceId: string;
     zohoInvoiceNumber: string | null;
@@ -104,11 +105,15 @@ export interface CustomerCollectionsAgingRow extends AgingBuckets {
   relatedDeals: Array<{
     crmDealId: string;
     dealTitle: string;
+    zohoSalesOrderId: string | null;
+    zohoSalesOrderNumber: string | null;
   }>;
   invoices: Array<{
     invoiceId: string;
     zohoInvoiceId: string | null;
     zohoInvoiceNumber: string | null;
+    zohoSalesOrderId: string | null;
+    zohoSalesOrderNumber: string | null;
     crmDealId: string;
     dealTitle: string;
     status: InvoiceStatus;
@@ -116,6 +121,7 @@ export interface CustomerCollectionsAgingRow extends AgingBuckets {
     daysPastDue: number;
     bucket: 'current' | 'days1To30' | 'days31To60' | 'days61To90' | 'days90Plus';
     originalAmount: string;
+    collectedAmount: string;
     unpaidBalance: string;
   }>;
 }
@@ -147,11 +153,20 @@ export interface OverviewDealRow {
   unpaidInvoicedAmount: string;
   uninvoicedAmount: string;
   overdueAmount: string;
+  outstandingInvoiceCount: number;
   invoicedPercentage: string;
   collectedPercentage: string;
   nextDueDate: string | null;
   integrationStatus: string;
   lastError: string | null;
+}
+
+export interface OperatorVisibilitySummary {
+  pendingOutboxJobs: number;
+  failedOutboxJobs: number;
+  failedWebhookEvents: number;
+  dealsOnHoldCount: number;
+  ambiguousCustomersCount: number;
 }
 
 export interface StatusSummaryItem {
@@ -180,6 +195,7 @@ export interface FinanceOverviewResponse {
   deals: OverviewDealRow[];
   collectionsAging: CollectionsAgingReport;
   quotaStatus?: QuotaCircuitState[];
+  operatorSummary?: OperatorVisibilitySummary;
 }
 
 export type DealGraphInput = {
@@ -311,17 +327,26 @@ export function computeCollectionsAging(params: {
         totalOverdue = totalOverdue.add(unpaidBalance);
       }
 
+      const primarySo =
+        graph.deal.salesOrders.find((so) => Boolean(so.zohoSalesOrderId)) ??
+        graph.deal.salesOrders[0];
+      const originalAmount = roundCurrency(toDecimal(inv.amount));
+      const collectedAmount = originalAmount.sub(unpaidBalance);
+
       bucket.invoices.push({
         invoiceId: inv.id,
         zohoInvoiceId: inv.zohoInvoiceId,
         zohoInvoiceNumber: inv.zohoInvoiceNumber,
+        zohoSalesOrderId: primarySo?.zohoSalesOrderId ?? null,
+        zohoSalesOrderNumber: primarySo?.zohoSalesOrderNumber ?? null,
         crmDealId: graph.deal.crmDealId,
         dealTitle: graph.deal.title,
         status: inv.status,
         dueDate: inv.dueDate ? inv.dueDate.toISOString().slice(0, 10) : null,
         daysPastDue: Math.max(0, daysPastDue),
         bucket: bucketName,
-        originalAmount: roundCurrency(toDecimal(inv.amount)).toFixed(2),
+        originalAmount: originalAmount.toFixed(2),
+        collectedAmount: (collectedAmount.gt(ZERO) ? collectedAmount : ZERO).toFixed(2),
         unpaidBalance: unpaidBalance.toFixed(2),
       });
     }
@@ -337,12 +362,31 @@ export function computeCollectionsAging(params: {
         return a.invoiceId.localeCompare(b.invoiceId);
       });
       const oldest = sortedByOldest[0] ?? null;
-      const dealMap = new Map<string, string>();
+      const dealMap = new Map<
+        string,
+        {
+          crmDealId: string;
+          dealTitle: string;
+          zohoSalesOrderId: string | null;
+          zohoSalesOrderNumber: string | null;
+        }
+      >();
       for (const inv of c.invoices) {
         if (!dealMap.has(inv.crmDealId)) {
-          dealMap.set(inv.crmDealId, inv.dealTitle);
+          dealMap.set(inv.crmDealId, {
+            crmDealId: inv.crmDealId,
+            dealTitle: inv.dealTitle,
+            zohoSalesOrderId: inv.zohoSalesOrderId,
+            zohoSalesOrderNumber: inv.zohoSalesOrderNumber,
+          });
         }
       }
+
+      const collectionStatus: 'CURRENT' | 'OVERDUE' | 'CRITICAL_90_PLUS' = c.days90Plus.gt(ZERO)
+        ? 'CRITICAL_90_PLUS'
+        : c.totalOverdue.gt(ZERO)
+          ? 'OVERDUE'
+          : 'CURRENT';
 
       return {
         customerId: c.customerId,
@@ -352,6 +396,7 @@ export function computeCollectionsAging(params: {
         currency: c.currency,
         openInvoiceCount: c.openInvoiceCount,
         overdueInvoiceCount: c.overdueInvoiceCount,
+        collectionStatus,
         oldestUnpaidInvoice: oldest
           ? {
               invoiceId: oldest.invoiceId,
@@ -363,10 +408,7 @@ export function computeCollectionsAging(params: {
               unpaidBalance: oldest.unpaidBalance,
             }
           : null,
-        relatedDeals: Array.from(dealMap.entries()).map(([crmDealId, dealTitle]) => ({
-          crmDealId,
-          dealTitle,
-        })),
+        relatedDeals: Array.from(dealMap.values()),
         current: c.current.toFixed(2),
         days1To30: c.days1To30.toFixed(2),
         days31To60: c.days31To60.toFixed(2),
@@ -470,6 +512,7 @@ export function buildFinanceOverview(params: {
       unpaidInvoicedAmount: metrics.unpaidInvoicedAmount,
       uninvoicedAmount: metrics.uninvoicedAmount,
       overdueAmount: metrics.overdueAmount,
+      outstandingInvoiceCount: metrics.outstandingInvoiceCount,
       invoicedPercentage: metrics.invoicedPercentage,
       collectedPercentage: metrics.collectedPercentage,
       nextDueDate: metrics.nextDueDate,
@@ -573,7 +616,7 @@ export function serializeApiLog(
     id: row.id,
     provider: row.provider,
     dealId: row.dealId,
-    crmDealId: row.deal?.crmDealId ?? null,
+    crmDealId: row.crmDealId ?? row.deal?.crmDealId ?? null,
     correlationId: row.correlationId,
     idempotencyKey: row.idempotencyKey,
     method: row.method,
@@ -767,6 +810,7 @@ export interface DashboardRepository {
     totalItems: number;
   }>;
   findIntegrationEventById(id: string): Promise<IntegrationEvent | null>;
+  loadOperatorSummary?: () => Promise<OperatorVisibilitySummary>;
 }
 
 function matchesDealOrRelatedIds(
@@ -893,6 +937,7 @@ export const prismaDashboardRepository: DashboardRepository = {
 
     const apiLogs = recentLogs.filter(
       (l) =>
+        l.crmDealId === deal.crmDealId ||
         l.dealId === deal.id ||
         matchesDealOrRelatedIds(l.endpoint, relatedEntityIds) ||
         matchesDealOrRelatedIds(l.idempotencyKey, relatedEntityIds) ||
@@ -918,6 +963,7 @@ export const prismaDashboardRepository: DashboardRepository = {
         ? {
             OR: [
               { dealId: dealFilter },
+              { crmDealId: { contains: dealFilter, mode: 'insensitive' } },
               { deal: { crmDealId: { contains: dealFilter, mode: 'insensitive' } } },
               { endpoint: { contains: dealFilter, mode: 'insensitive' } },
               { idempotencyKey: { contains: dealFilter, mode: 'insensitive' } },
@@ -932,6 +978,7 @@ export const prismaDashboardRepository: DashboardRepository = {
               { idempotencyKey: { contains: search, mode: 'insensitive' } },
               { errorMessage: { contains: search, mode: 'insensitive' } },
               { method: { contains: search, mode: 'insensitive' } },
+              { crmDealId: { contains: search, mode: 'insensitive' } },
               { deal: { crmDealId: { contains: search, mode: 'insensitive' } } },
             ],
           }
@@ -972,6 +1019,45 @@ export const prismaDashboardRepository: DashboardRepository = {
 
   findIntegrationEventById(id) {
     return prisma.integrationEvent.findUnique({ where: { id } });
+  },
+
+  async loadOperatorSummary() {
+    const [
+      pendingOutboxJobs,
+      failedOutboxJobs,
+      failedWebhookEvents,
+      dealsOnHoldCount,
+      ambiguousCustomersCount,
+    ] = await Promise.all([
+      prisma.outboxEvent.count({
+        where: {
+          status: { in: [OutboxEventStatus.PENDING, OutboxEventStatus.PROCESSING] },
+          eventType: {
+            notIn: ['SYSTEM_SCHEDULED_JOBS_TICK_LOCK', 'ZOHO_BOOKS_REVERSE_SYNC_LOCK', 'ZOHO_API_QUOTA_STATE'],
+          },
+        },
+      }),
+      prisma.outboxEvent.count({
+        where: { status: { in: [OutboxEventStatus.FAILED, OutboxEventStatus.DEAD_LETTER] } },
+      }),
+      prisma.integrationEvent.count({
+        where: { status: IntegrationEventStatus.FAILED },
+      }),
+      prisma.deal.count({
+        where: { integrationStatus: 'ON_HOLD' },
+      }),
+      prisma.customer.count({
+        where: { matchingStatus: 'AMBIGUOUS' },
+      }),
+    ]);
+
+    return {
+      pendingOutboxJobs,
+      failedOutboxJobs,
+      failedWebhookEvents,
+      dealsOnHoldCount,
+      ambiguousCustomersCount,
+    };
   },
 };
 
@@ -1019,10 +1105,11 @@ export function createDashboardService(deps: Partial<DashboardServiceDeps> = {})
 
   return {
     async getOverview(): Promise<FinanceOverviewResponse> {
-      const [graphs, payments, quotaStatus] = await Promise.all([
+      const [graphs, payments, quotaStatus, operatorSummary] = await Promise.all([
         repository.loadAllDealGraphs(),
         repository.loadAllPayments(),
         quotaGuard.getAllStatuses(),
+        repository.loadOperatorSummary ? repository.loadOperatorSummary() : Promise.resolve(undefined),
       ]);
       const base = buildFinanceOverview({
         graphs,
@@ -1033,6 +1120,7 @@ export function createDashboardService(deps: Partial<DashboardServiceDeps> = {})
       return {
         ...base,
         quotaStatus,
+        ...(operatorSummary ? { operatorSummary } : {}),
       };
     },
 
@@ -1120,6 +1208,7 @@ export function createDashboardService(deps: Partial<DashboardServiceDeps> = {})
           unpaidInvoicedAmount: metrics.unpaidInvoicedAmount,
           uninvoicedAmount: metrics.uninvoicedAmount,
           overdueAmount: metrics.overdueAmount,
+          outstandingInvoiceCount: metrics.outstandingInvoiceCount,
           invoicedPercentage: metrics.invoicedPercentage,
           collectedPercentage: metrics.collectedPercentage,
           nextDueDate: metrics.nextDueDate,

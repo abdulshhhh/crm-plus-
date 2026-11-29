@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { requireApiAuth } from '../../middleware/auth';
 import { AppError } from '../../middleware/errorHandler';
+import { closedWonSyncService } from './closedWonSyncService';
 import { dealLifecycleService, verifyCrmWebhookSecret } from './dealLifecycleService';
 import {
   booksReverseSyncService,
@@ -17,6 +18,7 @@ export interface WebhookRouterDeps {
     'handleBooksWebhook' | 'runScheduledReconciliation'
   >;
   dealLifecycle?: Pick<typeof dealLifecycleService, 'evaluateAndHandleCrmDealChange'>;
+  closedWonSync?: Pick<typeof closedWonSyncService, 'enqueueClosedWonDeal'>;
   scheduledJobs?: Pick<typeof scheduledJobsService, 'runTick'>;
   authMiddleware?: typeof requireApiAuth;
   crmWebhookSecret?: string;
@@ -34,6 +36,7 @@ export function createWebhookRouter(deps: WebhookRouterDeps = {}): Router {
   const router = Router();
   const reverseSyncService = deps.reverseSyncService ?? booksReverseSyncService;
   const dealLifecycle = deps.dealLifecycle ?? dealLifecycleService;
+  const closedWonSync = deps.closedWonSync ?? closedWonSyncService;
   const scheduledJobs = deps.scheduledJobs ?? scheduledJobsService;
   const authMiddleware = deps.authMiddleware ?? requireApiAuth;
 
@@ -91,20 +94,42 @@ export function createWebhookRouter(deps: WebhookRouterDeps = {}): Router {
         throw new AppError('CRM Deal ID is required in CRM webhook payload', 400, 'INVALID_CRM_WEBHOOK');
       }
 
+      const crmStage =
+        typeof (dealObj.Stage ?? dealObj.stage) === 'string'
+          ? String(dealObj.Stage ?? dealObj.stage).trim()
+          : null;
+      const crmAmount =
+        typeof (dealObj.Amount ?? dealObj.amount) === 'number' ||
+        typeof (dealObj.Amount ?? dealObj.amount) === 'string'
+          ? ((dealObj.Amount ?? dealObj.amount) as number | string)
+          : null;
+      const externalEventId =
+        req.header('x-zoho-event-id') ??
+        (typeof body.event_id === 'string' ? body.event_id : null);
+      const correlationId = req.header('x-correlation-id') ?? crypto.randomUUID();
+
       const result = await dealLifecycle.evaluateAndHandleCrmDealChange({
         crmDealId,
-        crmStage: typeof (dealObj.Stage ?? dealObj.stage) === 'string' ? String(dealObj.Stage ?? dealObj.stage) : null,
-        crmAmount:
-          typeof (dealObj.Amount ?? dealObj.amount) === 'number' ||
-          typeof (dealObj.Amount ?? dealObj.amount) === 'string'
-            ? ((dealObj.Amount ?? dealObj.amount) as number | string)
-            : null,
+        crmStage,
+        crmAmount,
         source: 'CRM_WEBHOOK',
-        externalEventId:
-          req.header('x-zoho-event-id') ??
-          (typeof body.event_id === 'string' ? body.event_id : null),
-        correlationId: req.header('x-correlation-id') ?? crypto.randomUUID(),
+        externalEventId,
+        correlationId,
       });
+
+      if (result.action === 'UNCHANGED' && crmStage === 'Closed Won') {
+        const enqueueRes = await closedWonSync.enqueueClosedWonDeal({
+          crmDealId,
+          crmAmount,
+          externalEventId,
+          correlationId,
+        });
+        res.status(enqueueRes.queued ? 202 : 200).json({
+          ...enqueueRes,
+          lifecycleAction: result.action,
+        });
+        return;
+      }
 
       res.status(200).json(result);
     })

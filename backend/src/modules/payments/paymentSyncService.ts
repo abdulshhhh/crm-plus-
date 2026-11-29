@@ -16,7 +16,7 @@ import {
 } from '@prisma/client';
 import { prisma } from '../../lib/prisma';
 import { redactErrorMessage } from '../../lib/redaction';
-import { ZohoApiRequestError } from '../../lib/zohoHttpClient';
+import { runWithZohoLogContext, ZohoApiRequestError } from '../../lib/zohoHttpClient';
 import { AppError } from '../../middleware/errorHandler';
 import {
   createBooksClient,
@@ -81,6 +81,7 @@ export interface DealFinancialMetricsSummary {
   unpaidInvoicedAmount: string;
   uninvoicedAmount: string;
   overdueAmount: string;
+  outstandingInvoiceCount: number;
   invoicedPercentage: string;
   collectedPercentage: string;
   nextDueDate: string | null;
@@ -305,10 +306,15 @@ export function computeDealFinancialMetrics(params: {
   let totalCollected = ZERO;
   let unpaidInvoiced = ZERO;
   let overdueAmount = ZERO;
+  let outstandingInvoiceCount = 0;
   const unpaidDueDates: string[] = [];
 
   for (const inv of invoices) {
-    if (inv.status === InvoiceStatus.VOID || inv.status === InvoiceStatus.DELETED) {
+    if (
+      inv.status === InvoiceStatus.VOID ||
+      inv.status === InvoiceStatus.DELETED ||
+      inv.status === InvoiceStatus.FAILED
+    ) {
       continue;
     }
     const invAmount = roundCurrency(inv.amount);
@@ -331,6 +337,10 @@ export function computeDealFinancialMetrics(params: {
     const invUnpaid = invAmount.sub(invAllocated);
     totalCollected = totalCollected.add(invAllocated);
     unpaidInvoiced = unpaidInvoiced.add(invUnpaid);
+
+    if (invUnpaid.gt(ZERO)) {
+      outstandingInvoiceCount += 1;
+    }
 
     if (invUnpaid.gt(ZERO) && inv.dueDate) {
       const dueStr = toYyyyMmDd(inv.dueDate);
@@ -370,6 +380,7 @@ export function computeDealFinancialMetrics(params: {
     unpaidInvoicedAmount: unpaidInvoiced.toFixed(2),
     uninvoicedAmount: uninvoicedAmount.toFixed(2),
     overdueAmount: overdueAmount.toFixed(2),
+    outstandingInvoiceCount,
     invoicedPercentage: invoicedPercentage.toFixed(2),
     collectedPercentage: collectedPercentage.toFixed(2),
     nextDueDate,
@@ -797,6 +808,7 @@ export function createPaymentSyncService(
 
   return {
     async recordInvoicePayment(input: RecordPaymentInput): Promise<PaymentSyncResult> {
+      return runWithZohoLogContext({ crmDealId: input.crmDealId }, async () => {
       const correlationId = input.correlationId ?? crypto.randomUUID();
       const dryRun = Boolean(input.dryRun);
       const currentNow = now();
@@ -1618,6 +1630,7 @@ export function createPaymentSyncService(
             .catch(() => {});
         }
       }
+      });
     },
   };
 }

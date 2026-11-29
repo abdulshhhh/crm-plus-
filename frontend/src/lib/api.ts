@@ -63,11 +63,20 @@ export interface OverviewDealRow {
   unpaidInvoicedAmount: string;
   uninvoicedAmount: string;
   overdueAmount: string;
+  outstandingInvoiceCount: number;
   invoicedPercentage: string;
   collectedPercentage: string;
   nextDueDate: string | null;
   integrationStatus: string;
   lastError: string | null;
+}
+
+export interface OperatorVisibilitySummary {
+  pendingOutboxJobs: number;
+  failedOutboxJobs: number;
+  failedWebhookEvents: number;
+  dealsOnHoldCount: number;
+  ambiguousCustomersCount: number;
 }
 
 export interface CustomerCollectionsAgingRow {
@@ -78,6 +87,7 @@ export interface CustomerCollectionsAgingRow {
   currency: string;
   openInvoiceCount: number;
   overdueInvoiceCount: number;
+  collectionStatus: 'CURRENT' | 'OVERDUE' | 'CRITICAL_90_PLUS';
   oldestUnpaidInvoice: {
     invoiceId: string;
     zohoInvoiceNumber: string | null;
@@ -90,6 +100,8 @@ export interface CustomerCollectionsAgingRow {
   relatedDeals: Array<{
     crmDealId: string;
     dealTitle: string;
+    zohoSalesOrderId: string | null;
+    zohoSalesOrderNumber: string | null;
   }>;
   current: string;
   days1To30: string;
@@ -102,6 +114,8 @@ export interface CustomerCollectionsAgingRow {
     invoiceId: string;
     zohoInvoiceId: string | null;
     zohoInvoiceNumber: string | null;
+    zohoSalesOrderId: string | null;
+    zohoSalesOrderNumber: string | null;
     crmDealId: string;
     dealTitle: string;
     status: string;
@@ -109,6 +123,7 @@ export interface CustomerCollectionsAgingRow {
     daysPastDue: number;
     bucket: 'current' | 'days1To30' | 'days31To60' | 'days61To90' | 'days90Plus';
     originalAmount: string;
+    collectedAmount: string;
     unpaidBalance: string;
   }>;
 }
@@ -157,6 +172,7 @@ export interface FinanceOverviewResponse {
   deals: OverviewDealRow[];
   collectionsAging: CollectionsAgingReport;
   quotaStatus?: QuotaCircuitState[];
+  operatorSummary?: OperatorVisibilitySummary;
 }
 
 export interface ApiLogDto {

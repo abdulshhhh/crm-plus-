@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
 import type { OAuthProvider } from '@prisma/client';
 import { env } from '../config/env';
@@ -10,6 +11,27 @@ import {
   zohoQuotaGuard,
   type ZohoQuotaGuard,
 } from './zohoQuotaGuard';
+
+export interface ZohoLogContext {
+  dealId?: string;
+  crmDealId?: string;
+}
+
+const zohoLogContextStorage = new AsyncLocalStorage<ZohoLogContext>();
+
+export function runWithZohoLogContext<T>(
+  context: ZohoLogContext,
+  fn: () => Promise<T>
+): Promise<T> {
+  const parent = zohoLogContextStorage.getStore();
+  return zohoLogContextStorage.run(
+    {
+      dealId: context.dealId ?? parent?.dealId,
+      crmDealId: context.crmDealId ?? parent?.crmDealId,
+    },
+    fn
+  );
+}
 
 export interface TokenProvider {
   getValidAccessToken(
@@ -27,6 +49,8 @@ export interface ZohoRequestOptions<T> {
   requestLogSummary?: Record<string, unknown>;
   correlationId?: string;
   idempotencyKey?: string;
+  dealId?: string;
+  crmDealId?: string;
   timeoutMs?: number;
   retryTransient?: boolean;
   maxTransientRetries?: number;
@@ -155,6 +179,9 @@ export function createZohoHttpClient(deps: {
     const correlationId = options.correlationId ?? crypto.randomUUID();
     const overallStartedAt = Date.now();
     const timeoutMs = options.timeoutMs ?? defaultTimeoutMs;
+    const activeLogCtx = zohoLogContextStorage.getStore();
+    const effectiveDealId = options.dealId ?? activeLogCtx?.dealId;
+    const effectiveCrmDealId = options.crmDealId ?? activeLogCtx?.crmDealId;
     // Never blindly retry mutating POST requests unless caller explicitly opts in
     const allowTransientRetry = options.retryTransient ?? method === 'GET';
     const maxTransientRetries = allowTransientRetry ? (options.maxTransientRetries ?? 2) : 0;
@@ -166,6 +193,8 @@ export function createZohoHttpClient(deps: {
         `Zoho ${options.provider} quota exhausted; requests paused until ${quotaState.resetAt ?? 'reset'}`;
       await apiLogWriter.write({
         provider: options.provider,
+        dealId: effectiveDealId,
+        crmDealId: effectiveCrmDealId,
         correlationId,
         idempotencyKey: options.idempotencyKey,
         method,
@@ -236,6 +265,8 @@ export function createZohoHttpClient(deps: {
           refreshAttempted = true;
           await apiLogWriter.write({
             provider: options.provider,
+            dealId: effectiveDealId,
+            crmDealId: effectiveCrmDealId,
             correlationId,
             idempotencyKey: options.idempotencyKey,
             method,
@@ -269,6 +300,8 @@ export function createZohoHttpClient(deps: {
           );
           await apiLogWriter.write({
             provider: options.provider,
+            dealId: effectiveDealId,
+            crmDealId: effectiveCrmDealId,
             correlationId,
             idempotencyKey: options.idempotencyKey,
             method,
@@ -332,6 +365,8 @@ export function createZohoHttpClient(deps: {
 
           await apiLogWriter.write({
             provider: options.provider,
+            dealId: effectiveDealId,
+            crmDealId: effectiveCrmDealId,
             correlationId,
             idempotencyKey: options.idempotencyKey,
             method,
@@ -370,6 +405,8 @@ export function createZohoHttpClient(deps: {
 
         await apiLogWriter.write({
           provider: options.provider,
+          dealId: effectiveDealId,
+          crmDealId: effectiveCrmDealId,
           correlationId,
           idempotencyKey: options.idempotencyKey,
           method,
@@ -407,6 +444,8 @@ export function createZohoHttpClient(deps: {
           const waitMs = parseRetryAfterMs(null, transientRetriesUsed);
           await apiLogWriter.write({
             provider: options.provider,
+            dealId: effectiveDealId,
+            crmDealId: effectiveCrmDealId,
             correlationId,
             idempotencyKey: options.idempotencyKey,
             method,
@@ -434,6 +473,8 @@ export function createZohoHttpClient(deps: {
 
         await apiLogWriter.write({
           provider: options.provider,
+          dealId: effectiveDealId,
+          crmDealId: effectiveCrmDealId,
           correlationId,
           idempotencyKey: options.idempotencyKey,
           method,

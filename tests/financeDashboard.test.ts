@@ -274,6 +274,7 @@ function makeFixture(): {
       id: 'log_1',
       provider: OAuthProvider.ZOHO_BOOKS,
       dealId: dealA.id,
+      crmDealId: dealA.crmDealId,
       correlationId: 'corr-log-1',
       idempotencyKey: 'books-payment:170000552713:12406000000006180:1',
       method: 'POST',
@@ -293,6 +294,7 @@ function makeFixture(): {
       id: 'log_2',
       provider: OAuthProvider.CRM,
       dealId: dealA.id,
+      crmDealId: dealA.crmDealId,
       correlationId: 'corr-log-2',
       idempotencyKey: 'crm-deal-metrics:1',
       method: 'PUT',
@@ -388,7 +390,12 @@ describe('Finance dashboard aggregations, collections aging, logs, and event ret
       unpaidBalance: '43000.00',
     });
     expect(demoRow?.relatedDeals).toEqual([
-      { crmDealId: '8626000000268001', dealTitle: 'Complyance ERP Implementation — Demo' },
+      {
+        crmDealId: '8626000000268001',
+        dealTitle: 'Complyance ERP Implementation — Demo',
+        zohoSalesOrderId: '12406000000006171',
+        zohoSalesOrderNumber: 'SO-00001',
+      },
     ]);
 
     const horizonRow = aging.customers.find((c) => c.customerId === 'cust_b');

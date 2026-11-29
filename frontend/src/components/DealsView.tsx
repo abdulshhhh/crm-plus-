@@ -161,7 +161,11 @@ export function DealsView({ deals, loading, error, onSelectDeal }: DealsViewProp
                         </div>
                       </td>
                       <td className="py-3 pr-4 text-right font-medium tabular-nums">
-                        {formatCurrency(deal.unpaidInvoicedAmount, deal.currency)}
+                        <div>{formatCurrency(deal.unpaidInvoicedAmount, deal.currency)}</div>
+                        <div className="text-xs font-normal text-slate-500">
+                          {deal.outstandingInvoiceCount} open invoice
+                          {deal.outstandingInvoiceCount === 1 ? '' : 's'}
+                        </div>
                       </td>
                       <td className="py-3 pr-4 text-right tabular-nums text-slate-600">
                         {formatCurrency(deal.uninvoicedAmount, deal.currency)}

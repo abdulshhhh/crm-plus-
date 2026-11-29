@@ -19,7 +19,7 @@ import {
 } from '@prisma/client';
 import { prisma } from '../../lib/prisma';
 import { redactErrorMessage } from '../../lib/redaction';
-import { ZohoApiRequestError } from '../../lib/zohoHttpClient';
+import { runWithZohoLogContext, ZohoApiRequestError } from '../../lib/zohoHttpClient';
 import { AppError } from '../../middleware/errorHandler';
 import {
   createBooksClient,
@@ -1109,6 +1109,7 @@ export function createMilestoneInvoiceService(
   async function issueMilestoneInvoice(
     input: IssueMilestoneInvoiceInput
   ): Promise<MilestoneInvoiceSyncResult> {
+    return runWithZohoLogContext({ crmDealId: input.crmDealId }, async () => {
     const correlationId = input.correlationId ?? crypto.randomUUID();
     const dryRun = Boolean(input.dryRun);
     const currentNow = now();
@@ -2131,6 +2132,7 @@ export function createMilestoneInvoiceService(
           .catch(() => {});
       }
     }
+    });
   }
 
   async function processDueScheduledInvoices(options: {

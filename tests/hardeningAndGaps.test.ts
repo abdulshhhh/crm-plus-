@@ -21,12 +21,19 @@ import { describe, expect, it, vi } from 'vitest';
 import { createApp } from '../backend/src/app';
 import { assertProductionEnvReadiness } from '../backend/src/config/env';
 import type { TokenProvider } from '../backend/src/lib/zohoHttpClient';
-import { createZohoHttpClient } from '../backend/src/lib/zohoHttpClient';
+import {
+  createZohoHttpClient,
+  runWithZohoLogContext,
+} from '../backend/src/lib/zohoHttpClient';
 import { createZohoQuotaGuard } from '../backend/src/lib/zohoQuotaGuard';
 import { createApiAuthMiddleware } from '../backend/src/middleware/auth';
 import { createRateLimiter } from '../backend/src/middleware/rateLimit';
 import { createBooksClient } from '../backend/src/modules/books/booksClient';
 import { createCrmClient } from '../backend/src/modules/crm/crmClient';
+import {
+  createClosedWonSyncService,
+  type ClosedWonSyncRepository,
+} from '../backend/src/modules/reconciliation/closedWonSyncService';
 import {
   createDealLifecycleService,
   type DealLifecycleRepository,
@@ -1153,5 +1160,266 @@ describe('Task 018 — Reliability Gap Closures & Production Hardening', () => {
     expect(rec.crmUpdatesPerformed).toBe(0);
     expect(calls).toHaveLength(5);
     expect(calls.filter((c) => c.startsWith('PUT ') || c.startsWith('POST '))).toHaveLength(0);
+  });
+
+  it('6. Phase 1 async Closed Won webhook enqueues non-blockingly, deduplicates repeats, runs worker pipeline safely, retries transient failures with bounded backoff, and stamps ApiLog deal context + 429 Retry-After', async () => {
+    let currentClock = new Date('2026-11-29T02:00:00.000Z');
+    const outboxStore = new Map<string, OutboxEvent>();
+
+    const closedWonRepo: ClosedWonSyncRepository = {
+      async enqueueJob(params) {
+        const existing = outboxStore.get(params.idempotencyKey);
+        if (
+          existing &&
+          (existing.status === OutboxEventStatus.PENDING ||
+            existing.status === OutboxEventStatus.PROCESSING ||
+            existing.status === OutboxEventStatus.COMPLETED)
+        ) {
+          return { status: 'DUPLICATE' };
+        }
+        outboxStore.set(params.idempotencyKey, {
+          id: `ob_cw_${outboxStore.size + 1}`,
+          aggregateType: 'Deal',
+          aggregateId: params.crmDealId,
+          eventType: 'CRM_DEAL_CLOSED_WON_SYNC',
+          idempotencyKey: params.idempotencyKey,
+          correlationId: params.correlationId,
+          payload: params.payload as Prisma.JsonValue,
+          status: OutboxEventStatus.PENDING,
+          attempts: 0,
+          maxAttempts: params.maxAttempts,
+          nextRetryAt: params.now,
+          lockedAt: null,
+          lockedBy: null,
+          lockExpiresAt: null,
+          processedAt: null,
+          lastError: null,
+          createdAt: params.now,
+          updatedAt: params.now,
+        });
+        return { status: 'QUEUED' };
+      },
+      async findPendingJobs(now, limit) {
+        return Array.from(outboxStore.values())
+          .filter(
+            (r) =>
+              r.status === OutboxEventStatus.PENDING &&
+              r.attempts < r.maxAttempts &&
+              (!r.nextRetryAt || r.nextRetryAt.getTime() <= now.getTime())
+          )
+          .slice(0, limit);
+      },
+      async acquireLease(params) {
+        const row = outboxStore.get(params.idempotencyKey);
+        if (!row || row.status !== OutboxEventStatus.PENDING) return null;
+        const updated: OutboxEvent = {
+          ...row,
+          status: OutboxEventStatus.PROCESSING,
+          attempts: row.attempts + 1,
+          lockedBy: params.workerId,
+          lockedAt: params.now,
+          lockExpiresAt: new Date(params.now.getTime() + params.leaseDurationMs),
+        };
+        outboxStore.set(params.idempotencyKey, updated);
+        return updated;
+      },
+      async finalizeJob(params) {
+        const row = outboxStore.get(params.idempotencyKey);
+        if (!row) return;
+        outboxStore.set(params.idempotencyKey, {
+          ...row,
+          status: params.status,
+          payload: params.payload as Prisma.JsonValue,
+          nextRetryAt: params.nextRetryAt ?? null,
+          processedAt: params.processedAt ?? null,
+          lastError: params.lastError ?? null,
+          lockedBy: null,
+          lockedAt: null,
+          lockExpiresAt: null,
+        });
+      },
+    };
+
+    const stepsCalled: string[] = [];
+    let transientMode = true;
+
+    const closedWon = createClosedWonSyncService({
+      repository: closedWonRepo,
+      now: () => currentClock,
+      crm: {
+        async getRecordById(_mod, id) {
+          stepsCalled.push(`crm.get:${id}`);
+          if (transientMode) {
+            throw new Error('CRM socket ETIMEDOUT');
+          }
+          return {
+            provider: OAuthProvider.CRM,
+            endpoint: `/Deals/${id}`,
+            httpStatus: 200,
+            durationMs: 1,
+            retryCount: 0,
+            tokenRefreshed: false,
+            organizationId: null,
+            recordCount: 1,
+            data: {
+              id,
+              Stage: 'Closed Won',
+              Account_Name: { id: 'acc_async_1' },
+              Contact_Name: { id: 'con_async_1' },
+            },
+          };
+        },
+      },
+      customerSync: {
+        async syncCustomer(input) {
+          stepsCalled.push(`cust.sync:${input.crmAccountId}`);
+          if (input.crmAccountId === 'acc_ambig') {
+            return {
+              outcome: 'AMBIGUOUS_MANUAL_RESOLUTION',
+              failureReason: 'Ambiguous candidates require resolution',
+            } as never;
+          }
+          return { outcome: 'CREATED', zohoContactId: 'books_c_async_1' } as never;
+        },
+      },
+      salesOrderSync: {
+        async syncSalesOrder(input) {
+          stepsCalled.push(`so.sync:${input.crmDealId}`);
+          return { outcome: 'CREATED', zohoSalesOrderId: 'books_so_async_1' } as never;
+        },
+      },
+      milestoneInvoice: {
+        async issueMilestoneInvoice(input) {
+          stepsCalled.push(`inv.issue:${input.crmDealId}:${input.milestoneType}`);
+          return { outcome: 'CREATED', zohoInvoiceId: 'books_inv_async_1' } as never;
+        },
+      },
+    });
+
+    const app = request(
+      createApp({
+        webhookRouter: createWebhookRouter({
+          crmWebhookSecret: 'crm-hook-secret',
+          dealLifecycle: {
+            async evaluateAndHandleCrmDealChange() {
+              return {
+                crmDealId: 'crm_deal_async_1',
+                action: 'UNCHANGED',
+                stageChanged: false,
+                amountChanged: false,
+                hasIssuedInvoices: false,
+                hasRecordedPayments: false,
+                heldMilestonesCount: 0,
+                integrationStatus: DealIntegrationStatus.PENDING,
+                reason: null,
+                amountDelta: null,
+                affectedUninvoicedAmount: null,
+              };
+            },
+          },
+          closedWonSync: closedWon,
+        }),
+      })
+    );
+
+    // 1. Webhook enqueues asynchronously (HTTP 202) without invoking CRM/Books APIs synchronously
+    const hook1 = await app
+      .post('/api/webhooks/zoho-crm')
+      .set('x-crm-webhook-secret', 'crm-hook-secret')
+      .send({ id: 'crm_deal_async_1', Stage: 'Closed Won', Amount: 120000, event_id: 'cw_evt_1' });
+    expect(hook1.status).toBe(202);
+    expect(hook1.body.queued).toBe(true);
+    expect(hook1.body.outcome).toBe('QUEUED_FOR_ASYNC_SYNC');
+    expect(stepsCalled).toHaveLength(0);
+
+    // 2. Duplicate Closed Won webhook returns 200 DUPLICATE_EVENT without queuing twice
+    const hook2 = await app
+      .post('/api/webhooks/zoho-crm')
+      .set('x-crm-webhook-secret', 'crm-hook-secret')
+      .send({ id: 'crm_deal_async_1', Stage: 'Closed Won', Amount: 120000, event_id: 'cw_evt_2' });
+    expect(hook2.status).toBe(200);
+    expect(hook2.body.queued).toBe(false);
+    expect(hook2.body.outcome).toBe('DUPLICATE_EVENT');
+    expect(outboxStore.size).toBe(1);
+
+    // 3. Transient CRM outage reschedules PENDING with bounded nextRetryAt backoff
+    const w1 = await closedWon.processPendingClosedWonDeals();
+    expect(w1.results[0].outcome).toBe('RETRY_SCHEDULED');
+    const scheduledRow = outboxStore.get('crm-closed-won:crm_deal_async_1')!;
+    expect(scheduledRow.status).toBe(OutboxEventStatus.PENDING);
+    expect(scheduledRow.attempts).toBe(1);
+    expect(scheduledRow.nextRetryAt!.getTime()).toBeGreaterThan(currentClock.getTime());
+
+    // Before backoff elapses, worker does not thrash
+    const wEarly = await closedWon.processPendingClosedWonDeals();
+    expect(wEarly.scannedCount).toBe(0);
+
+    // 4. Advance clock past backoff & restore CRM -> completes Customer -> SO -> SIGNING draft
+    currentClock = new Date(scheduledRow.nextRetryAt!.getTime() + 1000);
+    transientMode = false;
+    const w2 = await closedWon.processPendingClosedWonDeals();
+    expect(w2.completedCount).toBe(1);
+    expect(w2.results[0]).toMatchObject({
+      crmDealId: 'crm_deal_async_1',
+      outcome: 'COMPLETED',
+      zohoSalesOrderId: 'books_so_async_1',
+      zohoInvoiceId: 'books_inv_async_1',
+    });
+    expect(stepsCalled).toContain('inv.issue:crm_deal_async_1:SIGNING');
+
+    // 5. ApiLog deal context propagation + HTTP 429 Retry-After wait
+    const capturedLogs: Array<{ dealId?: string; crmDealId?: string; responseStatus?: number }> = [];
+    const sleepDurations: number[] = [];
+    let attempt = 0;
+    const httpClient = createZohoHttpClient({
+      tokenProvider: makeTokenProvider(),
+      sleep: async (ms) => {
+        sleepDurations.push(ms);
+      },
+      apiLogWriter: {
+        async write(entry) {
+          capturedLogs.push({
+            dealId: entry.dealId,
+            crmDealId: entry.crmDealId,
+            responseStatus: entry.responseStatus,
+          });
+        },
+      },
+      fetchImpl: async () => {
+        attempt += 1;
+        if (attempt === 1) {
+          return new Response(JSON.stringify({ code: 429, message: 'Too many requests' }), {
+            status: 429,
+            headers: { 'retry-after': '2' },
+          });
+        }
+        return new Response(JSON.stringify({ code: 0, item: { item_id: 'it_1' } }), { status: 200 });
+      },
+    });
+
+    await runWithZohoLogContext({ dealId: 'deal_cuid_ctx', crmDealId: 'crm_deal_ctx' }, async () => {
+      await httpClient.get({
+        provider: OAuthProvider.ZOHO_BOOKS,
+        path: '/items/it_1',
+        validateAndSummarize: (_status, payload) => ({
+          data: payload,
+          recordCount: 1,
+          logSummary: { ok: true },
+        }),
+      });
+    });
+
+    expect(sleepDurations).toEqual([2000]);
+    expect(capturedLogs).toHaveLength(2);
+    expect(capturedLogs[0]).toMatchObject({
+      dealId: 'deal_cuid_ctx',
+      crmDealId: 'crm_deal_ctx',
+      responseStatus: 429,
+    });
+    expect(capturedLogs[1]).toMatchObject({
+      dealId: 'deal_cuid_ctx',
+      crmDealId: 'crm_deal_ctx',
+      responseStatus: 200,
+    });
   });
 });

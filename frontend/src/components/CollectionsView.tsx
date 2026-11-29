@@ -137,7 +137,8 @@ export function CollectionsView({
                               ) : (
                                 <ChevronRight className="h-4 w-4 text-slate-400" />
                               )}
-                              {cust.customerName}
+                              <span>{cust.customerName}</span>
+                              <StatusBadge status={cust.collectionStatus} />
                             </div>
                             <div className="pl-5 text-xs text-slate-500">
                               {cust.openInvoiceCount} open · {cust.overdueInvoiceCount} overdue
@@ -155,6 +156,7 @@ export function CollectionsView({
                                     }}
                                   >
                                     {d.dealTitle}
+                                    {d.zohoSalesOrderNumber ? ` (${d.zohoSalesOrderNumber})` : ''}
                                   </button>
                                 ))}
                               </div>
@@ -217,12 +219,14 @@ export function CollectionsView({
                                   <thead>
                                     <tr className="border-b text-slate-500">
                                       <th className="py-1.5 pr-3">Invoice</th>
+                                      <th className="py-1.5 pr-3">Sales Order</th>
                                       <th className="py-1.5 pr-3">Deal</th>
                                       <th className="py-1.5 pr-3">Due Date</th>
                                       <th className="py-1.5 pr-3">Days Past Due</th>
                                       <th className="py-1.5 pr-3">Status</th>
-                                      <th className="py-1.5 pr-3 text-right">Original Total</th>
-                                      <th className="py-1.5 text-right">Unpaid Balance</th>
+                                      <th className="py-1.5 pr-3 text-right">Invoice Amt</th>
+                                      <th className="py-1.5 pr-3 text-right">Collected</th>
+                                      <th className="py-1.5 text-right">Outstanding</th>
                                     </tr>
                                   </thead>
                                   <tbody className="divide-y">
@@ -230,6 +234,9 @@ export function CollectionsView({
                                       <tr key={inv.invoiceId}>
                                         <td className="py-2 pr-3 font-medium">
                                           {inv.zohoInvoiceNumber ?? inv.zohoInvoiceId ?? inv.invoiceId}
+                                        </td>
+                                        <td className="py-2 pr-3 font-mono text-slate-600">
+                                          {inv.zohoSalesOrderNumber ?? inv.zohoSalesOrderId ?? '—'}
                                         </td>
                                         <td className="py-2 pr-3">
                                           <button
@@ -252,6 +259,9 @@ export function CollectionsView({
                                         </td>
                                         <td className="py-2 pr-3 text-right tabular-nums text-slate-500">
                                           {formatCurrency(inv.originalAmount, cust.currency)}
+                                        </td>
+                                        <td className="py-2 pr-3 text-right tabular-nums text-emerald-700">
+                                          {formatCurrency(inv.collectedAmount, cust.currency)}
                                         </td>
                                         <td className="py-2 text-right font-semibold tabular-nums">
                                           {formatCurrency(inv.unpaidBalance, cust.currency)}

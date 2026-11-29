@@ -53,6 +53,8 @@ export interface DealChangeEvaluationResult {
   action: 'UNCHANGED' | 'PLACED_ON_HOLD';
   stageChanged: boolean;
   amountChanged: boolean;
+  amountDelta: string | null;
+  affectedUninvoicedAmount: string | null;
   hasIssuedInvoices: boolean;
   hasRecordedPayments: boolean;
   heldMilestonesCount: number;
@@ -63,6 +65,7 @@ export interface DealChangeEvaluationResult {
 export interface ResolveDealHoldInput {
   crmDealId: string;
   action: DealLifecycleHoldAction;
+  revisedSubtotalAmount?: number | string;
   notes?: string;
   correlationId?: string;
 }
@@ -73,6 +76,7 @@ export interface ResolveDealHoldResult {
   integrationStatus: DealIntegrationStatus;
   restoredOutboxJobs: number;
   skippedMilestones: number;
+  revisedMilestonesCount?: number;
   correlationId: string;
 }
 
@@ -95,6 +99,13 @@ export interface DealLifecycleRepository {
     restoredOutboxIds: string[];
     skippedMilestoneIds: string[];
     deadLetterOutboxIds: string[];
+    revisedMilestones?: Array<{
+      id: string;
+      subtotalAmount: Prisma.Decimal;
+      taxAmount: Prisma.Decimal;
+      simulatedVatAmount: Prisma.Decimal;
+      amount: Prisma.Decimal;
+    }>;
     notes: string | null;
     correlationId: string;
     idempotencyKey: string;
@@ -265,6 +276,23 @@ export const prismaDealLifecycleRepository: DealLifecycleRepository = {
         });
       }
 
+      if (params.revisedMilestones && params.revisedMilestones.length > 0) {
+        for (const rev of params.revisedMilestones) {
+          await tx.milestone.updateMany({
+            where: {
+              id: rev.id,
+              invoiceStatus: MilestoneInvoiceStatus.NOT_INVOICED,
+            },
+            data: {
+              subtotalAmount: rev.subtotalAmount,
+              taxAmount: rev.taxAmount,
+              simulatedVatAmount: rev.simulatedVatAmount,
+              amount: rev.amount,
+            },
+          });
+        }
+      }
+
       await tx.integrationEvent.create({
         data: {
           source: EventSource.SYSTEM,
@@ -307,6 +335,8 @@ export function createDealLifecycleService(
           action: 'UNCHANGED',
           stageChanged: false,
           amountChanged: false,
+          amountDelta: null,
+          affectedUninvoicedAmount: null,
           hasIssuedInvoices: false,
           hasRecordedPayments: false,
           heldMilestonesCount: 0,
@@ -323,6 +353,8 @@ export function createDealLifecycleService(
           action: 'UNCHANGED',
           stageChanged: false,
           amountChanged: false,
+          amountDelta: null,
+          affectedUninvoicedAmount: null,
           hasIssuedInvoices: false,
           hasRecordedPayments: false,
           heldMilestonesCount: 0,
@@ -359,6 +391,8 @@ export function createDealLifecycleService(
           action: 'UNCHANGED',
           stageChanged: false,
           amountChanged: false,
+          amountDelta: null,
+          affectedUninvoicedAmount: null,
           hasIssuedInvoices,
           hasRecordedPayments,
           heldMilestonesCount: 0,
@@ -371,6 +405,8 @@ export function createDealLifecycleService(
       if (stageChanged) {
         discrepancies.push(`CRM stage changed from "Closed Won" to "${input.crmStage}"`);
       }
+      const amountDeltaDecimal =
+        amountChanged && crmAmountDecimal ? crmAmountDecimal.sub(localSubtotal) : null;
       if (amountChanged && crmAmountDecimal) {
         discrepancies.push(
           `CRM contract subtotal changed from ${localSubtotal.toFixed(2)} to ${crmAmountDecimal.toFixed(2)} ${deal.currency}`
@@ -385,6 +421,10 @@ export function createDealLifecycleService(
 
       const futurePendingMilestones = deal.milestones.filter(
         (m) => m.invoiceStatus === MilestoneInvoiceStatus.NOT_INVOICED
+      );
+      const affectedUninvoicedDecimal = futurePendingMilestones.reduce(
+        (acc, m) => acc.add(roundCurrency(toDecimal(m.amount))),
+        ZERO
       );
       const pausedOutboxIds = scheduledOutboxEvents
         .filter((o) => o.status === OutboxEventStatus.PENDING)
@@ -412,6 +452,8 @@ export function createDealLifecycleService(
           crmStage: input.crmStage ?? null,
           previousSubtotal: localSubtotal.toFixed(2),
           crmAmount: crmAmountDecimal?.toFixed(2) ?? null,
+          amountDelta: amountDeltaDecimal?.toFixed(2) ?? null,
+          affectedUninvoicedAmount: affectedUninvoicedDecimal.toFixed(2),
           hasIssuedInvoices,
           hasRecordedPayments,
           pausedOutboxCount: pausedOutboxIds.length,
@@ -424,6 +466,8 @@ export function createDealLifecycleService(
         action: 'PLACED_ON_HOLD',
         stageChanged,
         amountChanged,
+        amountDelta: amountDeltaDecimal?.toFixed(2) ?? null,
+        affectedUninvoicedAmount: affectedUninvoicedDecimal.toFixed(2),
         hasIssuedInvoices,
         hasRecordedPayments,
         heldMilestonesCount: futurePendingMilestones.length,
@@ -458,12 +502,40 @@ export function createDealLifecycleService(
           .filter((o) => o.status === OutboxEventStatus.FAILED)
           .map((o) => o.id);
 
+        const revisedSubtotal =
+          input.revisedSubtotalAmount !== undefined && input.revisedSubtotalAmount !== null && input.revisedSubtotalAmount !== ''
+            ? roundCurrency(toDecimal(String(input.revisedSubtotalAmount)))
+            : null;
+        const revisedMilestones = revisedSubtotal
+          ? uninvoicedMilestones.map((m) => {
+              const pct = toDecimal(m.percentage).div(100);
+              const sub = roundCurrency(revisedSubtotal.mul(pct));
+              const vatRateDec = toDecimal(snapshot.deal.vatRate).div(100);
+              const tax =
+                snapshot.deal.taxMode === 'NATIVE_UAE_VAT'
+                  ? roundCurrency(sub.mul(vatRateDec))
+                  : ZERO;
+              const simVat =
+                snapshot.deal.taxMode === 'DEMO_SIMULATED_VAT'
+                  ? roundCurrency(sub.mul(vatRateDec))
+                  : ZERO;
+              return {
+                id: m.id,
+                subtotalAmount: sub,
+                taxAmount: tax,
+                simulatedVatAmount: simVat,
+                amount: roundCurrency(sub.add(tax).add(simVat)),
+              };
+            })
+          : [];
+
         await repository.resolveDealHold({
           dealId: snapshot.deal.id,
           newIntegrationStatus: DealIntegrationStatus.SYNCED,
           restoredOutboxIds: pausedOutboxIds,
           skippedMilestoneIds: [],
           deadLetterOutboxIds: [],
+          ...(revisedMilestones.length > 0 ? { revisedMilestones } : {}),
           notes: input.notes
             ? redactErrorMessage(`Operator approved continuation: ${input.notes}`) ?? null
             : null,
@@ -473,6 +545,8 @@ export function createDealLifecycleService(
             crmDealId: input.crmDealId,
             action: input.action,
             restoredOutboxCount: pausedOutboxIds.length,
+            revisedSubtotalAmount: revisedSubtotal?.toFixed(2) ?? null,
+            revisedMilestonesCount: revisedMilestones.length,
             notes: input.notes ?? null,
             resolvedAt: now().toISOString(),
           }) as Prisma.InputJsonValue,
@@ -484,6 +558,7 @@ export function createDealLifecycleService(
           integrationStatus: DealIntegrationStatus.SYNCED,
           restoredOutboxJobs: pausedOutboxIds.length,
           skippedMilestones: 0,
+          revisedMilestonesCount: revisedMilestones.length,
           correlationId,
         };
       }

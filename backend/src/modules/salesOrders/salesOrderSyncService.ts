@@ -15,7 +15,7 @@ import {
 import { env } from '../../config/env';
 import { prisma } from '../../lib/prisma';
 import { redactErrorMessage } from '../../lib/redaction';
-import { ZohoApiRequestError } from '../../lib/zohoHttpClient';
+import { runWithZohoLogContext, ZohoApiRequestError } from '../../lib/zohoHttpClient';
 import { AppError } from '../../middleware/errorHandler';
 import {
   createBooksClient,
@@ -1610,6 +1610,7 @@ export function createSalesOrderSyncService(
 
   return {
     async syncSalesOrder(input: SalesOrderSyncInput): Promise<SalesOrderSyncResult> {
+      return runWithZohoLogContext({ crmDealId: input.crmDealId }, async () => {
       const correlationId = input.correlationId ?? crypto.randomUUID();
       const dryRun = Boolean(input.dryRun);
       const taxMode: TaxModeValue = input.taxMode ?? defaultTaxMode;
@@ -2595,6 +2596,7 @@ export function createSalesOrderSyncService(
             .catch(() => {});
         }
       }
+      });
     },
   };
 }

@@ -5,6 +5,7 @@ import { sanitizeApiLogEntry } from './redaction';
 export interface ApiLogEntryInput {
   provider: OAuthProvider;
   dealId?: string;
+  crmDealId?: string;
   correlationId: string;
   idempotencyKey?: string;
   method: string;
@@ -33,10 +34,20 @@ export const prismaApiLogWriter: ApiLogWriter = {
     });
 
     try {
+      let resolvedDealId = entry.dealId;
+      if (!resolvedDealId && entry.crmDealId) {
+        const deal = await prisma.deal.findUnique({
+          where: { crmDealId: entry.crmDealId },
+          select: { id: true },
+        });
+        resolvedDealId = deal?.id;
+      }
+
       await prisma.apiLog.create({
         data: {
           provider: entry.provider,
-          dealId: entry.dealId,
+          dealId: resolvedDealId,
+          crmDealId: entry.crmDealId,
           correlationId: entry.correlationId,
           idempotencyKey: entry.idempotencyKey,
           method: entry.method,

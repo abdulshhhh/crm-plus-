@@ -2,6 +2,7 @@ import { IntegrationEventStatus, OAuthProvider } from '@prisma/client';
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { requireApiAuth } from '../../middleware/auth';
 import { AppError } from '../../middleware/errorHandler';
+import { customerSyncService } from '../customers/customerSyncService';
 import { dealLifecycleService } from '../reconciliation/dealLifecycleService';
 import { dashboardService } from './dashboardService';
 import { getFinancialReportSummary } from './financialReportService';
@@ -13,6 +14,10 @@ export interface FinanceRouterDeps {
     'getOverview' | 'getDealDetail' | 'getApiLogs' | 'getIntegrationEvents' | 'retryIntegrationEvent'
   >;
   dealLifecycle?: Pick<typeof dealLifecycleService, 'resolveDealHold'>;
+  customerSync?: Pick<
+    typeof customerSyncService,
+    'listAmbiguousCustomers' | 'resolveCustomerMatch'
+  >;
   authMiddleware?: typeof requireApiAuth;
 }
 
@@ -35,6 +40,7 @@ export function createFinanceRouter(deps: FinanceRouterDeps = {}): Router {
   const loadSummary = deps.summaryLoader ?? getFinancialReportSummary;
   const dashboard = deps.dashboard ?? dashboardService;
   const dealLifecycle = deps.dealLifecycle ?? dealLifecycleService;
+  const customerSync = deps.customerSync ?? customerSyncService;
   const authMiddleware = deps.authMiddleware ?? requireApiAuth;
 
   router.get(
@@ -154,6 +160,7 @@ export function createFinanceRouter(deps: FinanceRouterDeps = {}): Router {
       const crmDealId = String(req.params.crmDealId ?? '').trim();
       const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
         action?: string;
+        revisedSubtotalAmount?: number | string;
         notes?: string;
       };
       if (
@@ -170,6 +177,54 @@ export function createFinanceRouter(deps: FinanceRouterDeps = {}): Router {
       const result = await dealLifecycle.resolveDealHold({
         crmDealId,
         action: body.action,
+        revisedSubtotalAmount: body.revisedSubtotalAmount,
+        notes: typeof body.notes === 'string' ? body.notes : undefined,
+        correlationId: req.header('x-correlation-id') ?? undefined,
+      });
+      res.status(200).json(result);
+    })
+  );
+
+  /**
+   * Lists ambiguous customer matches awaiting human candidate selection.
+   */
+  router.get(
+    '/customers/ambiguous',
+    asyncHandler(async (_req, res) => {
+      const items = await customerSync.listAmbiguousCustomers();
+      res.status(200).json({ items });
+    })
+  );
+
+  /**
+   * Backend-authorized human resolution for an AMBIGUOUS customer match candidate.
+   */
+  router.post(
+    '/customers/:crmAccountId/resolve-match',
+    authMiddleware,
+    asyncHandler(async (req, res) => {
+      const crmAccountId = String(req.params.crmAccountId ?? '').trim();
+      const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
+        candidateZohoContactId?: string;
+        resolvedBy?: string;
+        notes?: string;
+      };
+      const candidateZohoContactId =
+        typeof body.candidateZohoContactId === 'string'
+          ? body.candidateZohoContactId.trim()
+          : '';
+      if (!crmAccountId || !candidateZohoContactId) {
+        throw new AppError(
+          'crmAccountId and candidateZohoContactId are required',
+          400,
+          'INVALID_MATCH_RESOLUTION'
+        );
+      }
+
+      const result = await customerSync.resolveCustomerMatch({
+        crmAccountId,
+        candidateZohoContactId,
+        resolvedBy: typeof body.resolvedBy === 'string' ? body.resolvedBy : undefined,
         notes: typeof body.notes === 'string' ? body.notes : undefined,
         correlationId: req.header('x-correlation-id') ?? undefined,
       });
