@@ -21,6 +21,7 @@
     "seed:demo-dataset": "tsx src/scripts/seedDemoDatasetV2.ts",
     "verify:demo-crm": "tsx src/scripts/verifyDemoCrm.ts",
     "sync:demo-customer": "tsx src/scripts/syncDemoCustomer.ts",
+    "sync:demo-dataset": "tsx src/scripts/syncDemoDatasetV2.ts",
     "sync:demo-sales-order": "tsx src/scripts/syncDemoSalesOrder.ts",
     "invoice:schedule": "tsx src/scripts/scheduleDemoMilestones.ts",
     "invoice:signing": "tsx src/scripts/createSigningInvoice.ts",

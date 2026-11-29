@@ -106,6 +106,33 @@ export function assertNotPreservedProductionDealId(crmDealId: string): void {
   }
 }
 
+export function assertNotPreservedProductionAccountId(crmAccountId: string): void {
+  const trimmed = crmAccountId.trim();
+  if (
+    trimmed === PRESERVED_LIVE_DEMO_RECORDS.crmAccountId ||
+    trimmed === PRESERVED_DUAL_INVOICE_DEMO_RECORDS.crmAccountId
+  ) {
+    throw new Error(
+      `Safety block: preserved production CRM Account "${trimmed}" must never be modified by V2 dataset workflows.`
+    );
+  }
+}
+
+export function assertNotPreservedProductionContactId(
+  crmContactId: string | null | undefined
+): void {
+  if (!crmContactId) return;
+  const trimmed = crmContactId.trim();
+  if (
+    trimmed === PRESERVED_LIVE_DEMO_RECORDS.crmContactId ||
+    trimmed === PRESERVED_DUAL_INVOICE_DEMO_RECORDS.crmContactId
+  ) {
+    throw new Error(
+      `Safety block: preserved production CRM Contact "${trimmed}" must never be modified by V2 dataset workflows.`
+    );
+  }
+}
+
 export function createDemoDatasetV2Workflow(deps: {
   books?: V2WorkflowBooksClient;
   crm?: V2WorkflowCrmClient;
@@ -322,19 +349,39 @@ export function createDemoDatasetV2Workflow(deps: {
       }
     }
 
-    if (
-      crmAccountId === PRESERVED_LIVE_DEMO_RECORDS.crmAccountId ||
-      crmAccountId === PRESERVED_DUAL_INVOICE_DEMO_RECORDS.crmAccountId
-    ) {
-      throw new Error(
-        `Safety block: preserved CRM Account ${crmAccountId} cannot be mutated by V2 dataset workflows.`
-      );
-    }
+    assertNotPreservedProductionAccountId(crmAccountId);
+    assertNotPreservedProductionContactId(crmContactId);
 
     const dealKey = fixture?.dealKey ?? `crm:${resolvedDealId}`;
     const scenarioCode = fixture?.scenarioCode ?? 'CUSTOM_DEAL';
     const disposition: DemoDealFixtureV2['expectedBooksDisposition'] =
       fixture?.expectedBooksDisposition ?? 'CREATE_BOOKS_SO';
+
+    if (disposition === 'INTENTIONALLY_BLOCKED_AMBIGUOUS_CUSTOMER' && execute) {
+      const precheck = await customerSync.syncCustomer({
+        crmAccountId,
+        crmContactId,
+        currency: 'AED',
+        dryRun: true,
+        correlationId,
+      });
+      if (precheck.outcome === 'DRY_RUN_CREATE_PLANNED') {
+        return {
+          mode: 'EXECUTED',
+          dealKey,
+          scenarioCode,
+          crmDealId: resolvedDealId!,
+          disposition,
+          customerSyncOutcome: 'BLOCKED_REQUIRES_AMBIGUOUS_BOOKS_CANDIDATES',
+          salesOrderOutcome: 'SKIPPED_BY_SCENARIO_DESIGN',
+          scheduleOutcome: null,
+          signingInvoiceOutcome: null,
+          dueProcessResults: [],
+          blockerReason:
+            'S13 requires matching Zoho Books candidate contacts before live customer sync so Emerald Energy Engineering is never auto-created as a normal SYNCED customer.',
+        };
+      }
+    }
 
     const customerRes = await customerSync.syncCustomer({
       crmAccountId,
@@ -480,6 +527,28 @@ export function createDemoDatasetV2Workflow(deps: {
         { correlationId }
       );
       const matchedCon = conSearch.data.records.find((r) => r.Email === c.contactEmail);
+
+      assertNotPreservedProductionAccountId(matchedAcc.id);
+      assertNotPreservedProductionContactId(matchedCon?.id);
+
+      if (c.key === 'cust-v2-13' && execute) {
+        const precheck = await customerSync.syncCustomer({
+          crmAccountId: matchedAcc.id,
+          crmContactId: matchedCon?.id ?? null,
+          currency: 'AED',
+          dryRun: true,
+          correlationId,
+        });
+        if (precheck.outcome === 'DRY_RUN_CREATE_PLANNED') {
+          results.push({
+            customerKey: c.key,
+            accountName: c.accountName,
+            crmAccountId: matchedAcc.id,
+            outcome: 'BLOCKED_REQUIRES_AMBIGUOUS_BOOKS_CANDIDATES',
+          });
+          continue;
+        }
+      }
 
       const syncRes = await customerSync.syncCustomer({
         crmAccountId: matchedAcc.id,

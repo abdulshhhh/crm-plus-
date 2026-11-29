@@ -1,16 +1,26 @@
 # End-to-End Scenario Verification Matrix (`TASK 017`)
 
-This matrix documents verification status across all **20 assignment scenarios** plus preserved live demo records (`Complyance Demo Technologies` / Deal `8626000000268001`). Scenarios executed directly against the Zoho UAE CRM and Zoho Books UAE sandboxes are distinguished transparently from automated test simulations and pending bulk V2 dataset execution (`COMPLYANCE_DEMO_SEED_V2`).
+This matrix documents verification status across all **20 assignment scenarios** plus both preserved live demo records (`Complyance Demo Technologies` / Deal `8626000000268001` and `Complyance Dual-Invoice Sandbox LLC` / Deal `8626000000271003`). Live Zoho UAE CRM and Zoho Books UAE executions are distinguished transparently from automated test simulations and staged V2 dataset fixtures (`COMPLYANCE_DEMO_SEED_V2`).
 
-## Preserved Live Demo Baseline
+## Preserved Live Demo Baselines
 
+### 1) Original Demo Deal (`8626000000268001`)
 - **CRM Account:** `Complyance Demo Technologies` (`8626000000266001`) → Zoho Books Contact `12406000000009002`
 - **CRM Contact:** `Alex Morgan` (`8626000000267001`)
 - **CRM Product:** `ERP Implementation Services` (`COMPLY-DEMO-ERP-001`, `8626000000264006`) → Zoho Books Item `12406000000006149`
 - **CRM Deal:** `8626000000268001` (`Closed Won`, subtotal `AED 120,000.00`, simulated non-tax charge `AED 6,000.00`, gross `AED 126,000.00`, Go-live `2026-12-15`)
 - **Zoho Books Sales Order:** `SO-00001` (`12406000000006171`, `OPEN`)
-- **Zoho Books Signing Invoice:** `INV-000001` (`12406000000006180`, `AED 63,000.00`)
-- **Zoho Books Payment:** `PAY-1` (`12406000000006195`, `AED 20,000.00`, remaining balance `AED 43,000.00`)
+- **Zoho Books Signing Invoice:** `INV-000001` (`12406000000006180`, `AED 63,000.00`, `OVERDUE` / balance `AED 43,000.00`)
+- **Zoho Books Payment:** `PAY-1` (`12406000000006195`, `AED 20,000.00`)
+
+### 2) Dual-Invoice Demo Deal (`8626000000271003`)
+- **CRM Account:** `Complyance Dual-Invoice Sandbox LLC` (`8626000000264008`) → Zoho Books Contact `12406000000006216`
+- **CRM Contact:** `Jordan Taylor` (`8626000000268011`)
+- **CRM Deal:** `8626000000271003` (`Closed Won`, subtotal `AED 120,000.00`, simulated non-tax charge `AED 6,000.00`, gross `AED 126,000.00`, Go-live `2026-11-01`)
+- **Zoho Books Sales Order:** `SO-00002` (`12406000000009030`, `OPEN`)
+- **Zoho Books Signing Invoice:** `INV-000002` (`12406000000006227`, `AED 63,000.00`, balance `AED 53,000.00`)
+- **Zoho Books Go-Live Invoice:** `INV-000003` (`12406000000009047`, `AED 37,800.00`, `DRAFT`)
+- **Zoho Books Partial Payment:** `PAY-2` (`12406000000006252`, `AED 10,000.00`)
 
 ---
 
@@ -25,7 +35,7 @@ This matrix documents verification status across all **20 assignment scenarios**
 | **5. Fully invoiced deal** | All three milestones (50/30/20) invoiced -> `Invoiced_Percentage = 100.00%`, `Uninvoiced_Amount = 0.00`. | Verified via `calculateMilestoneSchedule`, `milestoneInvoiceService`, and dashboard metrics calculation in [milestoneInvoice.test.ts](file:///c:/Users/LENOVO/comply/tests/milestoneInvoice.test.ts) & [scenarioMatrix.test.ts](file:///c:/Users/LENOVO/comply/tests/scenarioMatrix.test.ts). | **PASS (Simulated / Automated)** |
 | **6. Partially paid invoice** | AED 20,000 payment applied to `INV-000001` (`63,000.00`) -> `PARTIALLY_PAID`, remaining balance `43,000.00`, `Collected_Percentage = 15.87%`. | Verified **LIVE** (`12406000000006195` on `INV-000001`), confirmed via `reconcile:books` dry-run and [paymentSync.test.ts](file:///c:/Users/LENOVO/comply/tests/paymentSync.test.ts). | **PASS (Live)** |
 | **7. Fully paid invoice** | Remaining `43,000.00` paid -> `Invoice.status = PAID`, `balanceDue = 0.00`, `Milestone.invoiceStatus = PAID`, `next_due_date` advances to Go-live. | Verified via mocked Books/CRM in [paymentSync.test.ts](file:///c:/Users/LENOVO/comply/tests/paymentSync.test.ts) and [reverseSync.test.ts](file:///c:/Users/LENOVO/comply/tests/reverseSync.test.ts). Not executed live so preserved balance remains `AED 43,000`. | **PASS (Simulated / Automated)** |
-| **8. Multiple invoices against one deal** | Signing + Go-live (+ Final) invoices share one `SalesOrder` (`SO`) and sum cleanly into `total_invoiced` & `unpaidInvoicedAmount`. | Verified in [milestoneInvoice.test.ts](file:///c:/Users/LENOVO/comply/tests/milestoneInvoice.test.ts) & [financeDashboard.test.ts](file:///c:/Users/LENOVO/comply/tests/financeDashboard.test.ts). | **PASS (Simulated / Automated)** |
+| **8. Multiple invoices against one deal** | Signing + Go-live (+ Final) invoices share one `SalesOrder` (`SO`) and sum cleanly into `total_invoiced` & `unpaidInvoicedAmount`. | Verified **LIVE** on Deal `8626000000271003` (`SO-00002` `12406000000009030` with `INV-000002` `63,000` + `INV-000003` `37,800` = `100,800`, `80.00%` invoiced) & automated tests in [milestoneInvoice.test.ts](file:///c:/Users/LENOVO/comply/tests/milestoneInvoice.test.ts) & [recoverGoLiveJob.test.ts](file:///c:/Users/LENOVO/comply/tests/recoverGoLiveJob.test.ts). | **PASS (Live + Automated)** |
 | **9. Overdue invoice** | Unpaid balance past `dueDate < todayUTC` is summed into `Overdue_Amount` and classified into `1–30`, `31–60`, `61–90`, `90+` buckets. | Verified in [financeDashboard.test.ts](file:///c:/Users/LENOVO/comply/tests/financeDashboard.test.ts) & [scenarioMatrix.test.ts](file:///c:/Users/LENOVO/comply/tests/scenarioMatrix.test.ts) across all 4 overdue buckets. | **PASS (Simulated / Automated)** |
 | **10. Upcoming milestone invoice** | Future Go-live (`2026-12-15`) & Final (`2027-03-15`) stored in PostgreSQL `OutboxEvent`; early trigger returns `BLOCKED_NOT_DUE`. | Verified **LIVE** scheduled rows in `OutboxEvent` (`processDueScheduledInvoices` returns `dueCount: 0` when early) & [milestoneInvoice.test.ts](file:///c:/Users/LENOVO/comply/tests/milestoneInvoice.test.ts). | **PASS (Live DB + Automated)** |
 | **11. Voided invoice** | Books `status: void` sets local `Invoice.status = VOID`, `Milestone = VOID`, zeroes balance, excludes from `total_invoiced` & aging. | Verified in [reverseSync.test.ts](file:///c:/Users/LENOVO/comply/tests/reverseSync.test.ts) & [financeDashboard.test.ts](file:///c:/Users/LENOVO/comply/tests/financeDashboard.test.ts). | **PASS (Simulated / Automated)** |
@@ -35,6 +45,6 @@ This matrix documents verification status across all **20 assignment scenarios**
 | **15. Failed sync & manual retry** | Failed inbound webhook persists `IntegrationEventStatus.FAILED` with redacted error; retryable via authorized `POST /api/finance/events/:id/retry` or scheduled worker. | Verified in [reverseSync.test.ts](file:///c:/Users/LENOVO/comply/tests/reverseSync.test.ts) & [financeDashboard.test.ts](file:///c:/Users/LENOVO/comply/tests/financeDashboard.test.ts). | **PASS (Simulated / Automated)** |
 | **16. Duplicate Closed Won event** | Concurrent workers or repeat triggers serialize on `pg_advisory_xact_lock` + `OutboxEvent` lease; create at most 1 Books record; duplicate webhooks return `DUPLICATE_EVENT`. | Verified in [salesOrderSync.test.ts](file:///c:/Users/LENOVO/comply/tests/salesOrderSync.test.ts), [customerSync.test.ts](file:///c:/Users/LENOVO/comply/tests/customerSync.test.ts), and [reverseSync.test.ts](file:///c:/Users/LENOVO/comply/tests/reverseSync.test.ts). | **PASS (Simulated / Automated)** |
 | **17. Out-of-order event** | Older webhook timestamp rejected as `STALE_EVENT`; payment-before-invoice webhook fetches missing remote invoice first. | Verified in [reverseSync.test.ts](file:///c:/Users/LENOVO/comply/tests/reverseSync.test.ts). | **PASS (Simulated / Automated)** |
-| **18. Payment allocated across multiple invoices (incl. 2 deals)** | One `Payment` splits across `PaymentAllocation` rows; each Deal counts only its `allocatedAmount` without double-counting. | Verified mathematically & via overview/aging in [scenarioMatrix.test.ts](file:///c:/Users/LENOVO/comply/tests/scenarioMatrix.test.ts). Note: single `handleBooksWebhook` currently resolves one owning deal immediately while `runScheduledReconciliation` heals all affected deals. | **PASS (Simulated / Automated)** |
+| **18. Payment allocated across multiple invoices (incl. 2 deals)** | One `Payment` splits across `PaymentAllocation` rows; each Deal counts only its `allocatedAmount` without double-counting. | Verified mathematically & via multi-deal webhook resolution (`resolveAllOwningGraphs` / `findDealsByBooksIdentifiers`) + overview/aging in [scenarioMatrix.test.ts](file:///c:/Users/LENOVO/comply/tests/scenarioMatrix.test.ts) and [reverseSync.test.ts](file:///c:/Users/LENOVO/comply/tests/reverseSync.test.ts); `runScheduledReconciliation` provides defense-in-depth. | **PASS (Simulated / Automated)** |
 | **19. Payment reversal or unapplied payment** | Deleted/voided payment marks `Payment.status = VOID`; unapplied payment removes allocation (`UNAPPLIED`), restoring invoice balance & CRM metrics. | Verified in [reverseSync.test.ts](file:///c:/Users/LENOVO/comply/tests/reverseSync.test.ts). | **PASS (Simulated / Automated)** |
 | **20. Healthy fully synchronized deal** | SO open, milestones paid/invoiced cleanly, CRM integration fields match Books with zero drift on scheduled reconciliation. | Verified on live demo (`8626000000268001` at 50% invoiced / 15.87% collected -> `crmDriftDetected: false`) via `reconcile:books` dry-run & full settlement in [paymentSync.test.ts](file:///c:/Users/LENOVO/comply/tests/paymentSync.test.ts). | **PASS (Live + Automated)** |

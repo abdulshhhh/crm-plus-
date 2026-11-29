@@ -30,11 +30,18 @@ export const PRESERVED_LIVE_DEMO_RECORDS = {
 
 export const PRESERVED_DUAL_INVOICE_DEMO_RECORDS = {
   customerName: 'Complyance Dual-Invoice Sandbox LLC',
-  crmAccountId: '8626000000270001',
+  crmAccountId: '8626000000264008',
+  crmContactId: '8626000000268011',
   crmDealId: '8626000000271003',
   crmProductCode: DEMO_PRODUCT_CODE,
-  zohoContactId: '12406000000009020',
+  zohoContactId: '12406000000006216',
   zohoSalesOrderId: '12406000000009030',
+  zohoSalesOrderNumber: 'SO-00002',
+  zohoSigningInvoiceId: '12406000000006227',
+  zohoSigningInvoiceNumber: 'INV-000002',
+  zohoGoLiveInvoiceId: '12406000000009047',
+  zohoGoLiveInvoiceNumber: 'INV-000003',
+  zohoPaymentId: '12406000000006252',
 } as const;
 
 export type ExpectedBooksDisposition =
@@ -783,7 +790,7 @@ export function createDemoDatasetV2Seeder(crm: DemoSeederCrmClient = createCrmCl
         fixtureKey: 'preserved-demo-8626000000271003',
         action: 'PRESERVED',
         crmId: PRESERVED_DUAL_INVOICE_DEMO_RECORDS.crmDealId,
-        details: `Preserved existing dual-invoice demo Account (${PRESERVED_DUAL_INVOICE_DEMO_RECORDS.crmAccountId}), Deal (${PRESERVED_DUAL_INVOICE_DEMO_RECORDS.crmDealId}), SO (${PRESERVED_DUAL_INVOICE_DEMO_RECORDS.zohoSalesOrderId}) untouched.`,
+        details: `Preserved existing dual-invoice demo Account (${PRESERVED_DUAL_INVOICE_DEMO_RECORDS.crmAccountId}), Contact (${PRESERVED_DUAL_INVOICE_DEMO_RECORDS.crmContactId}), Deal (${PRESERVED_DUAL_INVOICE_DEMO_RECORDS.crmDealId}), SO-00002 (${PRESERVED_DUAL_INVOICE_DEMO_RECORDS.zohoSalesOrderId}), INV-000002 (${PRESERVED_DUAL_INVOICE_DEMO_RECORDS.zohoSigningInvoiceId}), INV-000003 (${PRESERVED_DUAL_INVOICE_DEMO_RECORDS.zohoGoLiveInvoiceId}), PAY (${PRESERVED_DUAL_INVOICE_DEMO_RECORDS.zohoPaymentId}) untouched.`,
       },
     ];
 

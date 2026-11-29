@@ -33,6 +33,8 @@ import {
   createDemoDatasetV2Seeder,
 } from '../backend/src/modules/demo/demoDatasetV2';
 import {
+  assertNotPreservedProductionAccountId,
+  assertNotPreservedProductionContactId,
   assertNotPreservedProductionDealId,
   createDemoDatasetV2Workflow,
   type ProductMappingRepository,
@@ -789,5 +791,124 @@ describe('Task 017 — Demo dataset V2, 20-scenario coverage & Prisma.Decimal fi
     expect(scheduleCalls).toEqual([
       { crmDealId: 'crm_deal_s05', deferPastDueAutoDispatch: true },
     ]);
+  });
+
+  it('4. preserves exact original and dual-invoice production IDs across guards and blocks S13 live auto-create without Books candidates', async () => {
+    expect(PRESERVED_LIVE_DEMO_RECORDS).toMatchObject({
+      crmAccountId: '8626000000266001',
+      crmContactId: '8626000000267001',
+      crmDealId: '8626000000268001',
+      zohoContactId: '12406000000009002',
+      zohoSalesOrderId: '12406000000006171',
+      zohoSigningInvoiceId: '12406000000006180',
+      zohoPaymentId: '12406000000006195',
+    });
+
+    expect(PRESERVED_DUAL_INVOICE_DEMO_RECORDS).toMatchObject({
+      crmAccountId: '8626000000264008',
+      crmContactId: '8626000000268011',
+      crmDealId: '8626000000271003',
+      zohoContactId: '12406000000006216',
+      zohoSalesOrderId: '12406000000009030',
+      zohoSigningInvoiceId: '12406000000006227',
+      zohoGoLiveInvoiceId: '12406000000009047',
+      zohoPaymentId: '12406000000006252',
+    });
+
+    expect(() => assertNotPreservedProductionDealId('8626000000268001')).toThrow('Safety block');
+    expect(() => assertNotPreservedProductionDealId('8626000000271003')).toThrow('Safety block');
+    expect(() => assertNotPreservedProductionAccountId('8626000000266001')).toThrow('Safety block');
+    expect(() => assertNotPreservedProductionAccountId('8626000000264008')).toThrow('Safety block');
+    expect(() => assertNotPreservedProductionContactId('8626000000267001')).toThrow('Safety block');
+    expect(() => assertNotPreservedProductionContactId('8626000000268011')).toThrow('Safety block');
+
+    const syncCalls: Array<{ crmAccountId: string; dryRun?: boolean }> = [];
+    const blockedWorkflow = createDemoDatasetV2Workflow({
+      crm: {
+        async searchModuleRecords(mod, criteria) {
+          if (mod === 'Accounts') {
+            return {
+              provider: OAuthProvider.CRM,
+              endpoint: '/Accounts/search',
+              httpStatus: 200,
+              durationMs: 1,
+              retryCount: 0,
+              tokenRefreshed: false,
+              organizationId: null,
+              recordCount: 1,
+              data: {
+                records: [{ id: criteria.includes('Emerald') ? 'crm_acc_s13' : 'crm_acc_other', Account_Name: criteria.split(':equals:')[1].replace(')', '') }],
+                moreRecords: false,
+              },
+            };
+          }
+          if (mod === 'Contacts') {
+            return {
+              provider: OAuthProvider.CRM,
+              endpoint: '/Contacts/search',
+              httpStatus: 200,
+              durationMs: 1,
+              retryCount: 0,
+              tokenRefreshed: false,
+              organizationId: null,
+              recordCount: 1,
+              data: { records: [{ id: 'crm_con_1', Email: criteria.split(':equals:')[1].replace(')', '') }], moreRecords: false },
+            };
+          }
+          return {
+            provider: OAuthProvider.CRM,
+            endpoint: '/Deals/search',
+            httpStatus: 200,
+            durationMs: 1,
+            retryCount: 0,
+            tokenRefreshed: false,
+            organizationId: null,
+            recordCount: 1,
+            data: { records: [{ id: 'crm_deal_s13', Deal_Name: 'Emerald Energy Duplicate Name Check [S13]' }], moreRecords: false },
+          };
+        },
+        async getRecordById(_mod, id) {
+          return {
+            provider: OAuthProvider.CRM,
+            endpoint: `/Deals/${id}`,
+            httpStatus: 200,
+            durationMs: 1,
+            retryCount: 0,
+            tokenRefreshed: false,
+            organizationId: null,
+            recordCount: 1,
+            data: {
+              id,
+              Deal_Name: 'Emerald Energy Duplicate Name Check [S13]',
+              Account_Name: { id: 'crm_acc_s13' },
+              Contact_Name: { id: 'crm_con_s13' },
+            },
+          };
+        },
+      },
+      customerSync: {
+        async syncCustomer(input) {
+          syncCalls.push({ crmAccountId: input.crmAccountId, dryRun: input.dryRun });
+          if (input.crmAccountId === 'crm_acc_s13') {
+            return {
+              outcome: 'DRY_RUN_CREATE_PLANNED',
+            } as never;
+          }
+          return { outcome: input.dryRun ? 'DRY_RUN_CREATE_PLANNED' : 'CREATED' } as never;
+        },
+      },
+    });
+
+    const bulkCust = await blockedWorkflow.syncAllEligibleCustomers({ execute: true });
+    expect(bulkCust.results.find((r) => r.customerKey === 'cust-v2-13')?.outcome).toBe(
+      'BLOCKED_REQUIRES_AMBIGUOUS_BOOKS_CANDIDATES'
+    );
+    expect(syncCalls.filter((c) => c.crmAccountId === 'crm_acc_s13').every((c) => c.dryRun === true)).toBe(
+      true
+    );
+
+    const perDealS13 = await blockedWorkflow.runPerDeal({ dealKey: 'deal-v2-13', execute: true });
+    expect(perDealS13.customerSyncOutcome).toBe('BLOCKED_REQUIRES_AMBIGUOUS_BOOKS_CANDIDATES');
+    expect(perDealS13.salesOrderOutcome).toBe('SKIPPED_BY_SCENARIO_DESIGN');
   });
 });
