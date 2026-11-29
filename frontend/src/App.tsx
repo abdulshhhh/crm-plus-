@@ -206,6 +206,9 @@ export function App() {
             summary={summary}
             loading={loading}
             error={error}
+            operatorApiKey={operatorApiKey}
+            onSetOperatorApiKey={setOperatorApiKey}
+            onDataUpdated={() => void loadDashboardData()}
             onSelectDeal={(crmDealId) => navigate({ tab: 'deal', crmDealId })}
             onNavigateTab={(tab) => navigate({ tab })}
           />

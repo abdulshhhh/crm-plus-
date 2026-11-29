@@ -61,8 +61,9 @@ sequenceDiagram
 
 ---
 
-## 3. Tech Stack
+## 3. Tech Stack & CRM Selected
 
+- **CRM Selected:** **Zoho CRM (UAE)** (`www.zohoapis.ae/crm/v7`) integrated with **Zoho Books (UAE)** (`www.zohoapis.ae/books/v3`) using custom OAuth2 + REST clients (no Zapier, Make, n8n, Zoho Flow, or built-in CRM–Zoho connectors).
 - **Backend API & Worker:** Node.js >= 20, Express, TypeScript, Prisma ORM (`Prisma.Decimal`), Zod, BullMQ (`ioredis`)
 - **Database & Queue:** PostgreSQL 16, Redis 7
 - **Frontend Console:** React 18, TypeScript, Vite, Tailwind CSS, shadcn/ui-compatible primitives, Lucide icons
@@ -80,14 +81,14 @@ See [docs/field-mapping.md](docs/field-mapping.md) for the complete field dictio
 - **Books-Owned Financial Truth (always fetched via `GET`):** Official invoice numbers (`INV-*`), invoice status (`draft`, `sent`, `overdue`, `partially_paid`, `paid`, `void`), `balance`, payment IDs/numbers, and invoice allocations
 - **Integration-Owned CRM Deal Fields (`Books / DB -> CRM`):** Written only on forward sync or metric drift
 
-| Source (`CRM` / `Books`) | PostgreSQL | Target (`Books` / `CRM`) | Rule |
-|---|---|---|---|
-| `Accounts.id` | `Customer.crmCustomerId` | Lookup correlation key | Matched first via DB mapping |
-| `Accounts.TRN` / `Account_Name` | `Customer.taxId`, `companyName`, `name` | `contacts.contact_name`, `company_name` | Exact TRN -> normalized name ambiguity check |
-| `Products.Product_Code` (`COMPLY-*`) | `ProductMapping.crmProductId` | `ProductMapping.zohoItemId` | Explicit active SKU + exact price match required |
-| `Deals.Amount` + Tax Mode | `SalesOrder.subtotalAmount`, `totalAmount` | `salesorders.reference_number = crmDealId` | `NATIVE_UAE_VAT` (5% `tax_id`) or `DEMO_SIMULATED_VAT` (non-tax line item) |
-| `Deal.goLiveDate` (`50/30/20`) | `Milestone` + `OutboxEvent` | `invoices.reference_number = <dealId>-<TYPE>` | `SIGNING` (50%), `GO_LIVE` (30% on go-live), `FINAL` (20% `+90` UTC days) |
-| `CustomerPayment` allocations | `Payment` + `PaymentAllocation` | `Deal.Total_Collected`, `Unpaid_Invoiced_Amount`, `Overdue_Amount`, `Invoiced_Percentage`, `Collected_Percentage`, `next_due_date`, `last_synced_at` | Sums `PaymentAllocation.allocatedAmount` per deal; excludes `VOID`/`DELETED`/`FAILED` invoices |
+| CRM Field | PostgreSQL | Zoho Books Field | Owning System | Data Direction | Rule |
+|---|---|---|---|---|---|
+| `Accounts.id` | `Customer.crmCustomerId` | Lookup correlation key | Zoho CRM | `CRM → DB` | Matched first via DB mapping |
+| `Accounts.TRN` / `Account_Name` | `Customer.taxId`, `companyName`, `name` | `contacts.contact_name`, `company_name` | Zoho CRM | `CRM → DB → Books` | Exact TRN -> normalized name ambiguity check |
+| `Products.Product_Code` (`COMPLY-*`) | `ProductMapping.crmProductId` | `ProductMapping.zohoItemId` | Zoho CRM / Config | `CRM → DB → Books` | Explicit active SKU + exact price match required |
+| `Deals.Amount` + Tax Mode | `SalesOrder.subtotalAmount`, `totalAmount` | `salesorders.reference_number = crmDealId` | Zoho CRM (subtotal) / Books (SO) | `CRM → DB → Books` | `NATIVE_UAE_VAT` (5% `tax_id`) or `DEMO_SIMULATED_VAT` (non-tax line item) |
+| `Deal.goLiveDate` (`50/30/20`) | `Milestone` + `OutboxEvent` | `invoices.reference_number = <dealId>-<TYPE>` | Integration / Books | `DB → Books` | `SIGNING` (50%), `GO_LIVE` (30% on go-live), `FINAL` (20% `+90` UTC days) |
+| `CustomerPayment` allocations (`Deals.*` metrics) | `Payment` + `PaymentAllocation` | `invoices.*`, `customerpayments.*` | Zoho Books (truth) / Integration (CRM metrics) | `Books → DB → CRM` | Sums `PaymentAllocation.allocatedAmount` per deal; writes `Total_Collected`, `Unpaid_Invoiced_Amount`, `Overdue_Amount`, `Invoiced_Percentage`, `Collected_Percentage`, `next_due_date`, `last_synced_at` |
 
 ---
 
@@ -155,7 +156,7 @@ Full implementation details live in [docs/assignment-scenario-answers.md](docs/a
 1. **Zoho Books unavailable 6 hours at month-end:** Mutating `POST`s use `retryTransient: false` + write-ahead `OutboxEvent` (`outcome = 'UNKNOWN'`). Scheduled invoices stay `PENDING` in PostgreSQL (`nextRetryAt <= now()`), while `zohoQuotaGuard` pauses automated worker ticks on sustained `429`/outage. Once restored, `forward-unknown-outbox-recovery` reconciles `UNKNOWN` rows via `GET` search before any retry, and `milestone-invoice-scheduler` + `books-reconciliation-scheduler` catch up safely without duplicates.
 2. **Deal reopened after first invoice:** `dealLifecycleService.evaluateAndHandleCrmDealChange` (via `POST /api/webhooks/zoho-crm` or scheduled drift check) detects `Stage !== 'Closed Won'`, preserves existing invoices/payments intact, transitions `Deal.integrationStatus = ON_HOLD`, pauses future scheduled `OutboxEvent`s, and blocks new milestone invoicing until an operator calls `POST /api/finance/deals/:crmDealId/resolve-hold`.
 3. **Contract amount changes after Sales Order creation:** `dealLifecycleService` detects `crmAmount !== Deal.dealValue`, leaves issued invoices/payments untouched, places the Deal `ON_HOLD`, pauses pending future milestones so they cannot issue at stale amounts, and requires explicit operator amendment resolution (`/resolve-hold`). (Automatic Books SO amendment `PUT` is intentionally not performed silently.)
-4. **Duplicate or out-of-order Closed Won events:** Forward calls serialize on `pg_advisory_xact_lock` + leased `OutboxEvent` and return `EXISTING_MAPPING` (`0` extra `POST`s). Inbound webhooks deduplicate via `IntegrationEvent` (`DUPLICATE_EVENT`), reject older timestamps (`STALE_EVENT`), keep `DELETED` invoices deleted, and auto-fetch missing invoices when payment events arrive first.
+4. **Three duplicate Closed Won events arriving out of order with an earlier stage change:** Forward calls serialize on `pg_advisory_xact_lock` + leased `OutboxEvent` (`crm-closed-won:<dealId>` / `books-salesorder:<orgId>:<dealId>`) and return `EXISTING_MAPPING` / `DUPLICATE_EVENT` (`0` extra `POST`s). If an earlier stage change (`Stage !== 'Closed Won'`) placed the Deal `ON_HOLD` (or arrives out of order with `Closed Won`), `closedWonSyncService.enqueueClosedWonDeal` detects `ON_HOLD` / existing `SalesOrder` (`ALREADY_SYNCED_OR_ON_HOLD`) and refuses duplicate Sales Order creation until operator resolution. Inbound Books webhooks also deduplicate via `IntegrationEvent` (`DUPLICATE_EVENT`), reject older timestamps (`STALE_EVENT`), keep `DELETED` invoices deleted, and auto-fetch missing invoices when payment events arrive first.
 5. **Invoice voided and reissued:** Webhook/reconciliation marks the voided invoice `InvoiceStatus.VOID` (`Milestone.invoiceStatus = VOID`, `balanceDue = 0.00`), immediately excluding it from `total_invoiced` and collections aging. When a replacement invoice (`<dealId>-SIGNING` under the SO) appears in Books, reconciliation inserts it, re-links the milestone, and restores metrics. (Re-issuance requires a distinct key/manual Books invoice because the completed original `OutboxEvent` guards against accidental double-invoicing.)
 6. **One payment allocated across two invoices/deals:** `Payment` stores the gross receipt while `PaymentAllocation` tracks per-invoice slices (`@@unique([paymentId, invoiceId])`). `computeDealFinancialMetrics` sums only allocations belonging to each Deal's invoices, `reverseSyncService` resolves **all** owning Deals synchronously via `resolveAllOwningGraphs` / `runScheduledReconciliation`, and Dashboard totals sum without double-counting.
 7. **Daily API limit reached:** `zohoHttpClient` handles transient `429`/`Retry-After` on `GET` (`max 2` retries), while persistent rate-limit/daily-quota exhaustion trips `zohoQuotaGuard` (`system:quota-circuit:<provider>` in PostgreSQL), pausing BullMQ schedulers until `resetAt`, surfacing a banner on `#overview`, keeping `IntegrationEvent`s retryable (`FAILED`), and skipping CRM `PUT` calls whenever metrics have not drifted (`isCrmMetricsDrifted`).

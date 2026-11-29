@@ -460,3 +460,60 @@ export async function resolveDealHold(
     skippedMilestones: number;
   };
 }
+
+export interface AmbiguousCustomerDto {
+  customerId: string;
+  crmAccountId: string | null;
+  name: string;
+  matchingStatus: string;
+  matchFailureReason: string | null;
+  candidates: Array<{
+    candidateZohoContactId: string;
+    candidateName: string;
+    matchScore: string;
+    matchReason: string;
+    status: string;
+  }>;
+}
+
+export async function fetchAmbiguousCustomers(): Promise<{ items: AmbiguousCustomerDto[] }> {
+  const response = await fetch(`${frontendEnv.apiBaseUrl}/api/finance/customers/ambiguous`);
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response, 'Failed to load ambiguous customers'));
+  }
+  return (await response.json()) as { items: AmbiguousCustomerDto[] };
+}
+
+export async function resolveCustomerMatch(
+  crmAccountId: string,
+  candidateZohoContactId: string,
+  operatorApiKey: string
+): Promise<{
+  outcome: string;
+  crmAccountId: string;
+  zohoContactId: string;
+  matchingStatus: string;
+}> {
+  const response = await fetch(
+    `${frontendEnv.apiBaseUrl}/api/finance/customers/${encodeURIComponent(crmAccountId)}/resolve-match`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(operatorApiKey.trim()
+          ? { Authorization: `Bearer ${operatorApiKey.trim()}` }
+          : {}),
+      },
+      body: JSON.stringify({ candidateZohoContactId }),
+    }
+  );
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response, 'Customer match resolution failed'));
+  }
+  return (await response.json()) as {
+    outcome: string;
+    crmAccountId: string;
+    zohoContactId: string;
+    matchingStatus: string;
+  };
+}

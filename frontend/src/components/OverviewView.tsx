@@ -1,9 +1,16 @@
-import { ArrowRight, Receipt, ShieldAlert, Wallet } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { ArrowRight, KeyRound, Receipt, ShieldAlert, UserCheck, Wallet } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { StatusBadge } from '@/components/StatusBadge';
-import type { FinanceOverviewResponse, FinanceSummaryResponse } from '@/lib/api';
+import {
+  fetchAmbiguousCustomers,
+  resolveCustomerMatch,
+  type AmbiguousCustomerDto,
+  type FinanceOverviewResponse,
+  type FinanceSummaryResponse,
+} from '@/lib/api';
 import { formatCurrency, formatPercent, formatShortDate } from '@/lib/format';
 
 interface OverviewViewProps {
@@ -11,6 +18,9 @@ interface OverviewViewProps {
   summary: FinanceSummaryResponse | null;
   loading: boolean;
   error: string | null;
+  operatorApiKey: string;
+  onSetOperatorApiKey: (value: string) => void;
+  onDataUpdated: () => void;
   onSelectDeal: (crmDealId: string) => void;
   onNavigateTab: (tab: 'deals' | 'collections' | 'logs') => void;
 }
@@ -20,9 +30,37 @@ export function OverviewView({
   summary,
   loading,
   error,
+  operatorApiKey,
+  onSetOperatorApiKey,
+  onDataUpdated,
   onSelectDeal,
   onNavigateTab,
 }: OverviewViewProps) {
+  const [ambiguousCustomers, setAmbiguousCustomers] = useState<AmbiguousCustomerDto[]>([]);
+  const [resolvingKey, setResolvingKey] = useState<string | null>(null);
+  const [matchFeedback, setMatchFeedback] = useState<string | null>(null);
+  const [showKeyInput, setShowKeyInput] = useState(false);
+  const [draftKey, setDraftKey] = useState('');
+
+  const ambiguousCount = overview?.operatorSummary?.ambiguousCustomersCount ?? 0;
+
+  useEffect(() => {
+    if (ambiguousCount <= 0) {
+      setAmbiguousCustomers([]);
+      return;
+    }
+    let cancelled = false;
+    void fetchAmbiguousCustomers()
+      .then((res) => {
+        if (!cancelled) setAmbiguousCustomers(res.items);
+      })
+      .catch(() => {
+        // Non-fatal: count banner still surfaces ambiguity
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [ambiguousCount]);
   if (loading && !overview) {
     return (
       <div className="grid gap-4 md:grid-cols-3">
@@ -144,6 +182,123 @@ export function OverviewView({
             </Button>
           </div>
         </div>
+      )}
+
+      {/* Ambiguous Customer Match Resolution (Human Decision Required) */}
+      {ambiguousCustomers.length > 0 && (
+        <Card className="border-amber-300 bg-amber-50/40">
+          <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 pb-3">
+            <div>
+              <CardTitle className="flex items-center gap-2 text-base text-amber-950">
+                <UserCheck className="h-4 w-4" />
+                Ambiguous Customer Matches Requiring Human Decision
+              </CardTitle>
+              <CardDescription className="text-amber-900">
+                Multiple Zoho Books contacts matched. Select the exact contact to link before Sales
+                Order creation.
+              </CardDescription>
+            </div>
+            {!operatorApiKey && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setShowKeyInput((prev) => !prev)}
+              >
+                <KeyRound className="h-3.5 w-3.5" />
+                Authorize Resolution
+              </Button>
+            )}
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {showKeyInput && !operatorApiKey && (
+              <form
+                className="flex flex-wrap gap-2 rounded-md border bg-white p-3"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!draftKey.trim()) return;
+                  onSetOperatorApiKey(draftKey.trim());
+                  setDraftKey('');
+                  setShowKeyInput(false);
+                  setMatchFeedback(null);
+                }}
+              >
+                <input
+                  type="password"
+                  value={draftKey}
+                  onChange={(e) => setDraftKey(e.target.value)}
+                  placeholder="Enter operator API key (kept in memory only)"
+                  className="h-9 min-w-[240px] flex-1 rounded-md border border-input bg-white px-3 text-sm"
+                />
+                <Button type="submit" size="sm">
+                  Unlock Session
+                </Button>
+              </form>
+            )}
+            {matchFeedback && (
+              <div className="rounded-md border bg-white px-3 py-2 text-xs text-slate-800">
+                {matchFeedback}
+              </div>
+            )}
+            {ambiguousCustomers.map((cust) => (
+              <div key={cust.customerId} className="rounded-md border bg-white p-3 text-sm">
+                <div className="font-semibold text-slate-900">
+                  {cust.name}{' '}
+                  <span className="font-mono text-xs font-normal text-slate-500">
+                    (CRM Account: {cust.crmAccountId ?? '—'})
+                  </span>
+                </div>
+                {cust.matchFailureReason && (
+                  <p className="mt-0.5 text-xs text-slate-600">{cust.matchFailureReason}</p>
+                )}
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {cust.candidates.map((cand) => {
+                    const btnKey = `${cust.crmAccountId ?? cust.customerId}:${cand.candidateZohoContactId}`;
+                    return (
+                      <Button
+                        key={cand.candidateZohoContactId}
+                        size="sm"
+                        variant="outline"
+                        disabled={!cust.crmAccountId || resolvingKey === btnKey}
+                        onClick={async () => {
+                          if (!cust.crmAccountId) return;
+                          if (!operatorApiKey.trim()) {
+                            setShowKeyInput(true);
+                            setMatchFeedback(
+                              'Provide an operator API key to resolve this customer match.'
+                            );
+                            return;
+                          }
+                          setResolvingKey(btnKey);
+                          setMatchFeedback(null);
+                          try {
+                            const res = await resolveCustomerMatch(
+                              cust.crmAccountId,
+                              cand.candidateZohoContactId,
+                              operatorApiKey
+                            );
+                            setMatchFeedback(
+                              `Linked ${cust.name} to Books Contact ${res.zohoContactId} (${res.matchingStatus}).`
+                            );
+                            onDataUpdated();
+                          } catch (err) {
+                            setMatchFeedback(
+                              err instanceof Error ? err.message : 'Customer match resolution failed'
+                            );
+                          } finally {
+                            setResolvingKey(null);
+                          }
+                        }}
+                      >
+                        Link {cand.candidateName} ({cand.candidateZohoContactId}) · Score{' '}
+                        {cand.matchScore}
+                      </Button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
       )}
 
       {/* Primary Financial KPIs */}

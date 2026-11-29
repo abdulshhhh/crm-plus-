@@ -154,6 +154,22 @@ export function DealDetailView({
         </Card>
       )}
 
+      {/* Sync Failure Banner for FAILED / error-flagged Deals */}
+      {(deal.integrationStatus === 'FAILED' ||
+        (deal.integrationStatus !== 'ON_HOLD' && Boolean(deal.lastError))) && (
+        <Card className="border-red-300 bg-red-50">
+          <CardHeader className="py-3">
+            <CardTitle className="text-base text-red-950">
+              Synchronization Failure ({deal.integrationStatus})
+            </CardTitle>
+            <CardDescription className="text-red-900">
+              {deal.lastError ??
+                'A synchronization step failed for this deal. Inspect Integration Event History below to retry after resolving the root cause.'}
+            </CardDescription>
+          </CardHeader>
+        </Card>
+      )}
+
       {/* Hold Resolution Banner for Reopened / Amount-Changed Deals */}
       {deal.integrationStatus === 'ON_HOLD' && (
         <Card className="border-amber-300 bg-amber-50">
@@ -271,7 +287,9 @@ export function DealDetailView({
             </div>
           </div>
           <div className="rounded-md border bg-slate-50 p-3">
-            <div className="text-xs text-slate-500">Sales Order Total</div>
+            <div className="text-xs text-slate-500">
+              Sales Order Total ({formatPercent(deal.invoicedPercentage)} invoiced)
+            </div>
             <div className="mt-1 font-semibold tabular-nums">
               {formatCurrency(deal.salesOrderTotal, currency)}
             </div>
@@ -291,6 +309,16 @@ export function DealDetailView({
             <div className="mt-1 font-semibold tabular-nums">
               {formatCurrency(deal.unpaidInvoicedAmount, currency)} /{' '}
               {formatCurrency(deal.uninvoicedAmount, currency)}
+            </div>
+            <div className="mt-1 text-xs text-slate-600">
+              Next due: {formatShortDate(deal.nextDueDate)} ·{' '}
+              {Number(deal.overdueAmount) > 0 ? (
+                <span className="font-semibold text-red-700">
+                  Overdue {formatCurrency(deal.overdueAmount, currency)}
+                </span>
+              ) : (
+                <span className="text-emerald-700">Not overdue</span>
+              )}
             </div>
           </div>
         </CardContent>
