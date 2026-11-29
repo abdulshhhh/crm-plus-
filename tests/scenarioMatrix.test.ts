@@ -911,4 +911,323 @@ describe('Task 017 — Demo dataset V2, 20-scenario coverage & Prisma.Decimal fi
     expect(perDealS13.customerSyncOutcome).toBe('BLOCKED_REQUIRES_AMBIGUOUS_BOOKS_CANDIDATES');
     expect(perDealS13.salesOrderOutcome).toBe('SKIPPED_BY_SCENARIO_DESIGN');
   });
+
+  it('5. executes read-only batch audit across all 20 scenarios (--audit-all --dry-run) with zero mutations, outcome totals, and preserved S13/S14/past-due safeguards', async () => {
+    expect(parseSyncDatasetV2CliArgs(['--audit-all', '--dry-run'], {})).toEqual({
+      execute: false,
+      auditAll: true,
+      syncMappings: false,
+      syncCustomers: false,
+      issueSigning: false,
+      processDueForDeal: false,
+      taxMode: 'DEMO_SIMULATED_VAT',
+    });
+    expect(parseSyncDatasetV2CliArgs(['--audit-all'], {})).toEqual({
+      execute: false,
+      auditAll: true,
+      syncMappings: false,
+      syncCustomers: false,
+      issueSigning: false,
+      processDueForDeal: false,
+      taxMode: 'DEMO_SIMULATED_VAT',
+    });
+    expect(() => parseSyncDatasetV2CliArgs(['--audit-all', '--execute'], {})).toThrow(
+      '--audit-all is strictly read-only'
+    );
+
+    const createItemSpy = vi.fn(async () => {
+      throw new Error('Audit mode must never create Books items');
+    });
+    const upsertMappingSpy = vi.fn(async () => {
+      throw new Error('Audit mode must never upsert ProductMapping');
+    });
+    const scheduleSpy = vi.fn(async () => {
+      throw new Error('Audit mode must never write scheduled milestones or outbox jobs');
+    });
+
+    const customerSyncCalls: Array<{ crmAccountId: string; dryRun?: boolean }> = [];
+    const salesOrderSyncCalls: Array<{ crmDealId: string; dryRun?: boolean }> = [];
+    const issueInvoiceCalls: Array<{ crmDealId: string; dryRun?: boolean }> = [];
+    const processDueCalls: Array<{ crmDealId?: string; dryRun?: boolean }> = [];
+
+    const dealByName = new Map(DEMO_DEALS_V2.map((d) => [d.dealName, d]));
+
+    const auditWorkflow = createDemoDatasetV2Workflow({
+      now: () => new Date('2026-11-29T01:00:00.000Z'),
+      books: {
+        async listItemsForDiscovery() {
+          return {
+            provider: OAuthProvider.ZOHO_BOOKS,
+            endpoint: '/items',
+            httpStatus: 200,
+            durationMs: 1,
+            retryCount: 0,
+            tokenRefreshed: false,
+            organizationId: '170000552713',
+            recordCount: 1,
+            data: [
+              {
+                itemId: PRESERVED_LIVE_DEMO_RECORDS.zohoItemId,
+                name: 'ERP Implementation Services',
+                sku: 'COMPLY-DEMO-ERP-001',
+                itemType: 'sales',
+                productType: 'service',
+                rate: 120000,
+                taxName: null,
+                taxPercentage: null,
+                status: 'active',
+              },
+            ],
+          };
+        },
+        createItem: createItemSpy as never,
+      },
+      crm: {
+        async searchModuleRecords(mod, criteria) {
+          if (mod === 'Deals') {
+            const nameMatch = criteria.match(/^\(Deal_Name:equals:(.+)\)$/)?.[1] ?? '';
+            const matched = dealByName.get(nameMatch);
+            return {
+              provider: OAuthProvider.CRM,
+              endpoint: '/Deals/search',
+              httpStatus: 200,
+              durationMs: 1,
+              retryCount: 0,
+              tokenRefreshed: false,
+              organizationId: null,
+              recordCount: matched ? 1 : 0,
+              data: {
+                records: matched
+                  ? [{ id: `crm_${matched.dealKey}`, Deal_Name: matched.dealName }]
+                  : [],
+                moreRecords: false,
+              },
+            };
+          }
+          return {
+            provider: OAuthProvider.CRM,
+            endpoint: `/${mod}/search`,
+            httpStatus: 200,
+            durationMs: 1,
+            retryCount: 0,
+            tokenRefreshed: false,
+            organizationId: null,
+            recordCount: 0,
+            data: { records: [], moreRecords: false },
+          };
+        },
+        async getRecordById(_mod, id) {
+          const dealKey = id.replace(/^crm_/, '');
+          const matched = DEMO_DEALS_V2.find((d) => d.dealKey === dealKey);
+          return {
+            provider: OAuthProvider.CRM,
+            endpoint: `/Deals/${id}`,
+            httpStatus: 200,
+            durationMs: 1,
+            retryCount: 0,
+            tokenRefreshed: false,
+            organizationId: null,
+            recordCount: 1,
+            data: {
+              id,
+              Deal_Name: matched?.dealName ?? '',
+              Account_Name: { id: `crm_${matched?.customerKey ?? 'unknown'}` },
+              Contact_Name: { id: `crm_con_${matched?.customerKey ?? 'unknown'}` },
+            },
+          };
+        },
+      },
+      mappingRepo: {
+        async findByCrmProductId(crmProductId) {
+          if (crmProductId === 'COMPLY-DEMO-ERP-001') {
+            return {
+              id: 'pm_demo_1',
+              crmProductId,
+              crmProductName: 'ERP Implementation Services',
+              zohoItemId: PRESERVED_LIVE_DEMO_RECORDS.zohoItemId,
+              zohoItemName: 'ERP Implementation Services',
+              defaultUnitPrice: new Prisma.Decimal('120000.00'),
+              currency: 'AED',
+              isActive: true,
+              createdAt: new Date(),
+              updatedAt: new Date(),
+            };
+          }
+          return null;
+        },
+        upsertMapping: upsertMappingSpy as never,
+      },
+      customerSync: {
+        async syncCustomer(input) {
+          customerSyncCalls.push({ crmAccountId: input.crmAccountId, dryRun: input.dryRun });
+          if (input.crmAccountId === 'crm_cust-v2-13') {
+            return {
+              outcome: 'AMBIGUOUS_MANUAL_RESOLUTION',
+              matchingStatus: CustomerMatchStatus.AMBIGUOUS,
+              candidates: [
+                {
+                  candidateZohoContactId: 'b_cand_1',
+                  candidateName: 'Emerald Energy Engineering - Branch A',
+                  matchScore: '85.00',
+                  matchReason: 'multiple_normalized_company_name_candidates',
+                },
+                {
+                  candidateZohoContactId: 'b_cand_2',
+                  candidateName: 'Emerald Energy Engineering - Branch B',
+                  matchScore: '85.00',
+                  matchReason: 'multiple_normalized_company_name_candidates',
+                },
+              ],
+            } as never;
+          }
+          return {
+            outcome: 'DRY_RUN_CREATE_PLANNED',
+            matchingStatus: CustomerMatchStatus.UNMATCHED,
+            candidates: [],
+          } as never;
+        },
+      },
+      salesOrderSync: {
+        async syncSalesOrder(input) {
+          salesOrderSyncCalls.push({ crmDealId: input.crmDealId, dryRun: input.dryRun });
+          if (input.crmDealId === 'crm_deal-v2-14') {
+            return {
+              outcome: 'BLOCKED_PRODUCT_MAPPING',
+              blockerReason: 'No explicit ProductMapping found for COMPLY-UNMAPPED-V2-014.',
+            } as never;
+          }
+          if (input.crmDealId === 'crm_deal-v2-08') {
+            return {
+              outcome: 'EXISTING_MAPPING',
+              zohoSalesOrderId: 'so_v2_08',
+            } as never;
+          }
+          return {
+            outcome: 'DRY_RUN_CREATE_PLANNED',
+          } as never;
+        },
+      },
+      milestoneInvoice: {
+        scheduleMilestonesOnly: scheduleSpy as never,
+        async issueMilestoneInvoice(input) {
+          issueInvoiceCalls.push({ crmDealId: input.crmDealId, dryRun: input.dryRun });
+          return {
+            outcome: 'DRY_RUN_CREATE_PLANNED',
+          } as never;
+        },
+        async processDueScheduledInvoices(input) {
+          processDueCalls.push({ crmDealId: input?.crmDealId, dryRun: input?.dryRun });
+          return {
+            evaluatedAt: '2026-11-29T01:00:00.000Z',
+            dueCount: 1,
+            results: [
+              {
+                milestoneType: 'GO_LIVE',
+                outcome: 'DRY_RUN_CREATE_PLANNED',
+              } as never,
+            ],
+          };
+        },
+      },
+    });
+
+    const report = await auditWorkflow.auditAllScenarios({
+      taxMode: 'DEMO_SIMULATED_VAT',
+    });
+
+    // Strictly read-only: zero mutations across every service/repository
+    expect(report.mode).toBe('DRY_RUN_AUDIT');
+    expect(report.strictDryRun).toBe(true);
+    expect(report.mutationsPerformed).toBe(0);
+    expect(createItemSpy).not.toHaveBeenCalled();
+    expect(upsertMappingSpy).not.toHaveBeenCalled();
+    expect(scheduleSpy).not.toHaveBeenCalled();
+    expect(customerSyncCalls.length).toBe(20);
+    expect(customerSyncCalls.every((c) => c.dryRun === true)).toBe(true);
+    expect(salesOrderSyncCalls.length).toBe(18);
+    expect(salesOrderSyncCalls.every((c) => c.dryRun === true)).toBe(true);
+    expect(issueInvoiceCalls).toEqual([{ crmDealId: 'crm_deal-v2-08', dryRun: true }]);
+    expect(processDueCalls).toEqual([{ crmDealId: 'crm_deal-v2-08', dryRun: true }]);
+
+    // All 20 scenarios covered with required fields
+    expect(report.scenarios.length).toBe(20);
+    expect(report.totals.totalScenarios).toBe(20);
+    expect(report.totals.scenariosWithErrorsCount).toBe(0);
+
+    for (const s of report.scenarios) {
+      expect(s.scenarioCode).toMatch(/^S\d{2}_/);
+      expect(s.dealKey).toMatch(/^deal-v2-\d{2}$/);
+      expect(s.crmDealId).toBe(`crm_${s.dealKey}`);
+      expect(s.disposition).toBeTruthy();
+      expect(s.customerMappingOutcome).toBeTruthy();
+      expect(s.productMappingOutcome).toBeTruthy();
+      expect(s.salesOrderOutcome).toBeTruthy();
+      expect(s.milestoneScheduleOutcome).toBeTruthy();
+      expect(Array.isArray(s.blockers)).toBe(true);
+      expect(Array.isArray(s.errors)).toBe(true);
+    }
+
+    // S01, S13, S14 safeguards
+    const s01 = report.scenarios.find((s) => s.dealKey === 'deal-v2-01')!;
+    expect(s01.disposition).toBe('PENDING_NO_SO');
+    expect(s01.salesOrderOutcome).toBe('SKIPPED_BY_SCENARIO_DESIGN');
+    expect(s01.milestoneScheduleOutcome).toBe('SKIPPED_NO_SALES_ORDER');
+
+    const s13 = report.scenarios.find((s) => s.dealKey === 'deal-v2-13')!;
+    expect(s13.disposition).toBe('INTENTIONALLY_BLOCKED_AMBIGUOUS_CUSTOMER');
+    expect(s13.customerMappingOutcome).toBe('AMBIGUOUS_MANUAL_RESOLUTION');
+    expect(s13.salesOrderOutcome).toBe('SKIPPED_BY_SCENARIO_DESIGN');
+    expect(s13.requiresManualAction).toBe(true);
+    expect(s13.errors).toEqual([]);
+
+    const s14 = report.scenarios.find((s) => s.dealKey === 'deal-v2-14')!;
+    expect(s14.disposition).toBe('INTENTIONALLY_BLOCKED_UNMAPPED_PRODUCT');
+    expect(s14.productMappingOutcome).toBe('INTENTIONALLY_UNMAPPED');
+    expect(s14.salesOrderOutcome).toBe('BLOCKED_PRODUCT_MAPPING');
+    expect(s14.requiresManualAction).toBe(true);
+    expect(s14.errors).toEqual([]);
+
+    // Past-due & manual-action scenarios clearly identified
+    expect(report.totals.pastDueScenarioCount).toBe(4);
+    expect(report.totals.pastDueScenarioCodes).toEqual([
+      'S05_FULLY_INVOICED_DEAL',
+      'S08_MULTIPLE_INVOICES_ONE_DEAL',
+      'S09_OVERDUE_INVOICE',
+      'S20_HEALTHY_FULLY_SYNCHRONIZED_DEAL',
+    ]);
+    expect(report.totals.manualActionScenarioCodes).toEqual(
+      expect.arrayContaining([
+        'S05_FULLY_INVOICED_DEAL',
+        'S08_MULTIPLE_INVOICES_ONE_DEAL',
+        'S09_OVERDUE_INVOICE',
+        'S13_AMBIGUOUS_CUSTOMER_MATCH',
+        'S14_UNMAPPED_PRODUCT',
+        'S15_FAILED_SYNC_MANUAL_RETRY',
+        'S20_HEALTHY_FULLY_SYNCHRONIZED_DEAL',
+      ])
+    );
+
+    // Consolidated totals match exact counts across dispositions & outcomes
+    expect(report.totals.byDisposition).toEqual({
+      PENDING_NO_SO: 1,
+      CREATE_BOOKS_SO: 17,
+      INTENTIONALLY_BLOCKED_AMBIGUOUS_CUSTOMER: 1,
+      INTENTIONALLY_BLOCKED_UNMAPPED_PRODUCT: 1,
+    });
+    expect(report.totals.byCustomerMappingOutcome).toEqual({
+      DRY_RUN_CREATE_PLANNED: 19,
+      AMBIGUOUS_MANUAL_RESOLUTION: 1,
+    });
+    expect(report.totals.bySalesOrderOutcome).toEqual({
+      SKIPPED_BY_SCENARIO_DESIGN: 2,
+      BLOCKED_PRODUCT_MAPPING: 1,
+      EXISTING_MAPPING: 1,
+      DRY_RUN_CREATE_PLANNED: 16,
+    });
+    expect(report.totals.byProductMappingOutcome).toEqual({
+      DRY_RUN_CREATE_ITEM_AND_MAPPING: 17,
+      REUSE_EXISTING: 2,
+      INTENTIONALLY_UNMAPPED: 1,
+    });
+  });
 });

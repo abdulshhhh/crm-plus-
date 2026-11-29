@@ -4,7 +4,12 @@ import { prisma } from '../../lib/prisma';
 import { createBooksClient } from '../books/booksClient';
 import { createCrmClient } from '../crm/crmClient';
 import { customerSyncService } from '../customers/customerSyncService';
-import { roundCurrency, toDecimal, type TaxModeValue } from '../finance/financialCalculator';
+import {
+  calculateMilestoneSchedule,
+  roundCurrency,
+  toDecimal,
+  type TaxModeValue,
+} from '../finance/financialCalculator';
 import { milestoneInvoiceService } from '../invoices/milestoneInvoiceService';
 import { salesOrderSyncService } from '../salesOrders/salesOrderSyncService';
 import {
@@ -84,6 +89,68 @@ export interface V2DealWorkflowResult {
   blockerReason?: string;
 }
 
+export interface V2ScenarioAuditEntry {
+  scenarioNumber: number;
+  scenarioCode: string;
+  dealKey: string;
+  dealName: string;
+  crmDealId: string | null;
+  disposition: DemoDealFixtureV2['expectedBooksDisposition'];
+  customerMappingOutcome: string;
+  productMappingOutcome: string;
+  salesOrderOutcome: string;
+  milestoneScheduleOutcome: string;
+  requiresManualAction: boolean;
+  manualActionReasons: string[];
+  isPastDueScenario: boolean;
+  pastDueMilestones: string[];
+  goLiveDate: string;
+  milestonePreview: {
+    pastDueMilestones: string[];
+    futureMilestones: string[];
+    signingDryRunOutcome: string | null;
+    dueProcessDryRunResults: Array<{ milestoneType: string; outcome: string }>;
+  };
+  blockers: string[];
+  errors: string[];
+}
+
+export interface V2BatchAuditReport {
+  mode: 'DRY_RUN_AUDIT';
+  strictDryRun: true;
+  mutationsPerformed: 0;
+  generatedAt: string;
+  correlationId: string;
+  taxMode: TaxModeValue;
+  preservedDemoRecords: {
+    originalDemo: typeof PRESERVED_LIVE_DEMO_RECORDS;
+    dualInvoiceDemo: typeof PRESERVED_DUAL_INVOICE_DEMO_RECORDS;
+  };
+  totals: {
+    totalScenarios: number;
+    byDisposition: Record<string, number>;
+    byCustomerMappingOutcome: Record<string, number>;
+    byProductMappingOutcome: Record<string, number>;
+    bySalesOrderOutcome: Record<string, number>;
+    byMilestoneScheduleOutcome: Record<string, number>;
+    manualActionRequiredCount: number;
+    manualActionScenarioCodes: string[];
+    pastDueScenarioCount: number;
+    pastDueScenarioCodes: string[];
+    scenariosWithBlockersCount: number;
+    scenariosWithErrorsCount: number;
+  };
+  productMappingAudit: {
+    mode: 'DRY_RUN' | 'EXECUTED';
+    operations: V2MappingOperation[];
+  };
+  scenarios: V2ScenarioAuditEntry[];
+}
+
+function incrementAuditCounter(counts: Record<string, number>, key: string): void {
+  counts[key] = (counts[key] ?? 0) + 1;
+}
+
 export type V2WorkflowBooksClient = Pick<
   ReturnType<typeof createBooksClient>,
   'listItemsForDiscovery' | 'createItem'
@@ -143,6 +210,7 @@ export function createDemoDatasetV2Workflow(deps: {
     typeof milestoneInvoiceService,
     'scheduleMilestonesOnly' | 'issueMilestoneInvoice' | 'processDueScheduledInvoices'
   >;
+  now?: () => Date;
 } = {}) {
   const books = deps.books ?? createBooksClient();
   const crm = deps.crm ?? createCrmClient();
@@ -150,6 +218,7 @@ export function createDemoDatasetV2Workflow(deps: {
   const customerSync = deps.customerSync ?? customerSyncService;
   const salesOrderSync = deps.salesOrderSync ?? salesOrderSyncService;
   const milestoneInvoice = deps.milestoneInvoice ?? milestoneInvoiceService;
+  const now = deps.now ?? (() => new Date());
 
   async function syncProductMappings(options: {
     execute?: boolean;
@@ -572,10 +641,400 @@ export function createDemoDatasetV2Workflow(deps: {
     };
   }
 
+  async function auditAllScenarios(options: {
+    taxMode?: TaxModeValue;
+    correlationId?: string;
+  } = {}): Promise<V2BatchAuditReport> {
+    const taxMode: TaxModeValue = options.taxMode ?? 'DEMO_SIMULATED_VAT';
+    const correlationId = options.correlationId ?? crypto.randomUUID();
+    const currentNow = now();
+    const currentNowMs = currentNow.getTime();
+
+    const customerByKey = new Map(DEMO_CUSTOMERS_V2.map((c) => [c.key, c]));
+    const productByKey = new Map(DEMO_PRODUCTS_V2.map((p) => [p.key, p]));
+
+    const productMappingAudit = await syncProductMappings({
+      execute: false,
+      correlationId,
+    });
+    const mappingByProductKey = new Map(
+      productMappingAudit.operations.map((op) => [op.productKey, op])
+    );
+
+    const byDisposition: Record<string, number> = {};
+    const byCustomerMappingOutcome: Record<string, number> = {};
+    const byProductMappingOutcome: Record<string, number> = {};
+    const bySalesOrderOutcome: Record<string, number> = {};
+    const byMilestoneScheduleOutcome: Record<string, number> = {};
+    const manualActionScenarioCodes: string[] = [];
+    const pastDueScenarioCodes: string[] = [];
+    let scenariosWithBlockersCount = 0;
+    let scenariosWithErrorsCount = 0;
+
+    const scenarios: V2ScenarioAuditEntry[] = [];
+
+    for (const fixture of DEMO_DEALS_V2) {
+      const blockers: string[] = [];
+      const errors: string[] = [];
+      const manualActionReasons: string[] = [];
+
+      const mappingOp = mappingByProductKey.get(fixture.productKey);
+      const productFixture = productByKey.get(fixture.productKey);
+      const customerFixture = customerByKey.get(fixture.customerKey);
+
+      const productMappingOutcome = mappingOp?.action ?? 'MISSING_PRODUCT_FIXTURE';
+      if (!productFixture) {
+        errors.push(`Unknown productKey "${fixture.productKey}" on ${fixture.scenarioCode}.`);
+      } else if (mappingOp?.action === 'PRICE_MISMATCH_BLOCKED') {
+        blockers.push(mappingOp.details);
+      }
+
+      const parsedGoLiveDate = new Date(fixture.goLiveDate);
+      const schedule = calculateMilestoneSchedule({
+        subtotalAmount: String(fixture.amountSubtotalAed),
+        vatRate: '5.00',
+        taxMode,
+        ...(Number.isNaN(parsedGoLiveDate.getTime()) ? {} : { goLiveDate: parsedGoLiveDate }),
+        milestones: [
+          { milestoneType: 'SIGNING', label: 'Signing Milestone (50%)', percentage: '50' },
+          {
+            milestoneType: 'GO_LIVE',
+            label: 'Go-live Milestone (30%)',
+            percentage: '30',
+            dueDaysAfterGoLive: 0,
+          },
+          {
+            milestoneType: 'FINAL',
+            label: 'Final Milestone — 90 Days Post Go-live (20%)',
+            percentage: '20',
+            dueDaysAfterGoLive: 90,
+          },
+        ],
+      });
+
+      const pastDueMilestones = schedule.milestones
+        .filter(
+          (m) =>
+            (m.milestoneType === 'GO_LIVE' || m.milestoneType === 'FINAL') &&
+            m.dueDate !== null &&
+            m.dueDate.getTime() <= currentNowMs
+        )
+        .map((m) => m.milestoneType);
+      const futureMilestones = schedule.milestones
+        .filter(
+          (m) =>
+            (m.milestoneType === 'GO_LIVE' || m.milestoneType === 'FINAL') &&
+            m.dueDate !== null &&
+            m.dueDate.getTime() > currentNowMs
+        )
+        .map((m) => m.milestoneType);
+      const isPastDueScenario = pastDueMilestones.length > 0;
+      if (isPastDueScenario) {
+        manualActionReasons.push(
+          `Past-due milestone(s) (${pastDueMilestones.join(', ')}) deferred under manualExecutionOnly=true; requires explicit per-deal execution.`
+        );
+      }
+
+      let crmDealId: string | null = null;
+      let crmAccountId: string | undefined;
+      let crmContactId: string | undefined;
+      let customerMappingOutcome = 'CRM_RECORD_NOT_SEEDED';
+      let salesOrderOutcome = 'NOT_EVALUATED';
+      let milestoneScheduleOutcome = 'NOT_EVALUATED';
+      let signingDryRunOutcome: string | null = null;
+      let dueProcessDryRunResults: Array<{ milestoneType: string; outcome: string }> = [];
+
+      try {
+        const dealSearch = await crm.searchModuleRecords(
+          'Deals',
+          `(Deal_Name:equals:${fixture.dealName})`,
+          { correlationId }
+        );
+        const matchedDeal = dealSearch.data.records.find(
+          (r) => r.Deal_Name === fixture.dealName
+        );
+
+        if (matchedDeal?.id) {
+          crmDealId = matchedDeal.id;
+          assertNotPreservedProductionDealId(crmDealId);
+          const crmDeal = (await crm.getRecordById('Deals', crmDealId, { correlationId })).data;
+          const accRef = crmDeal?.Account_Name as { id?: string } | null | undefined;
+          const conRef = crmDeal?.Contact_Name as { id?: string } | null | undefined;
+          crmAccountId = accRef?.id ? String(accRef.id) : undefined;
+          crmContactId = conRef?.id ? String(conRef.id) : undefined;
+          if (!crmAccountId) {
+            blockers.push(`CRM Deal ${crmDealId} has no Account_Name lookup.`);
+          }
+        } else {
+          blockers.push(
+            `CRM Deal "${fixture.dealName}" not found in Zoho CRM; run seedDemoDatasetV2 --execute first.`
+          );
+          if (customerFixture) {
+            const accSearch = await crm.searchModuleRecords(
+              'Accounts',
+              `(Account_Name:equals:${customerFixture.accountName})`,
+              { correlationId }
+            );
+            const matchedAcc = accSearch.data.records.find(
+              (r) => r.Account_Name === customerFixture.accountName
+            );
+            crmAccountId = matchedAcc?.id;
+            if (crmAccountId) {
+              const conSearch = await crm.searchModuleRecords(
+                'Contacts',
+                `(Email:equals:${customerFixture.contactEmail})`,
+                { correlationId }
+              );
+              const matchedCon = conSearch.data.records.find(
+                (r) => r.Email === customerFixture.contactEmail
+              );
+              crmContactId = matchedCon?.id;
+            }
+          }
+        }
+
+        if (crmAccountId) {
+          assertNotPreservedProductionAccountId(crmAccountId);
+          assertNotPreservedProductionContactId(crmContactId);
+          const customerRes = await customerSync.syncCustomer({
+            crmAccountId,
+            crmContactId: crmContactId ?? null,
+            currency: 'AED',
+            dryRun: true,
+            correlationId,
+          });
+          customerMappingOutcome = customerRes.outcome;
+          if (customerRes.failureReason) {
+            blockers.push(customerRes.failureReason);
+          }
+        }
+
+        if (fixture.expectedBooksDisposition === 'PENDING_NO_SO') {
+          salesOrderOutcome = 'SKIPPED_BY_SCENARIO_DESIGN';
+          milestoneScheduleOutcome = 'SKIPPED_NO_SALES_ORDER';
+        } else if (
+          fixture.expectedBooksDisposition === 'INTENTIONALLY_BLOCKED_AMBIGUOUS_CUSTOMER'
+        ) {
+          salesOrderOutcome = 'SKIPPED_BY_SCENARIO_DESIGN';
+          milestoneScheduleOutcome = 'BLOCKED_CUSTOMER_AMBIGUITY';
+          if (
+            customerMappingOutcome === 'AMBIGUOUS_MANUAL_RESOLUTION' ||
+            customerMappingOutcome === 'CANDIDATE_MATCH_MANUAL_RESOLUTION'
+          ) {
+            manualActionReasons.push(
+              `Ambiguous customer match preserved (${customerMappingOutcome}); manual resolution required.`
+            );
+          } else if (
+            customerMappingOutcome === 'CREATED' ||
+            customerMappingOutcome === 'EXISTING_MAPPING' ||
+            customerMappingOutcome === 'MATCHED_BY_TAX_ID'
+          ) {
+            errors.push(
+              `Safeguard violation: S13 resolved as normal customer (${customerMappingOutcome}) instead of AMBIGUOUS_MANUAL_RESOLUTION.`
+            );
+          } else if (customerMappingOutcome === 'DRY_RUN_CREATE_PLANNED') {
+            blockers.push(
+              'S13 requires duplicate Emerald Energy Engineering contacts in Zoho Books so customer sync resolves to AMBIGUOUS_MANUAL_RESOLUTION instead of DRY_RUN_CREATE_PLANNED.'
+            );
+            manualActionReasons.push(
+              'Pre-seed 2 duplicate Emerald Energy Engineering contacts in Zoho Books for S13 manual resolution.'
+            );
+          } else {
+            manualActionReasons.push(
+              'S13 requires seeded CRM Account + duplicate Books contacts for AMBIGUOUS_MANUAL_RESOLUTION.'
+            );
+          }
+        } else if (
+          fixture.expectedBooksDisposition === 'INTENTIONALLY_BLOCKED_UNMAPPED_PRODUCT'
+        ) {
+          if (productMappingOutcome !== 'INTENTIONALLY_UNMAPPED') {
+            errors.push(
+              `Safeguard violation: S14 product ${productFixture?.productCode ?? fixture.productKey} expected INTENTIONALLY_UNMAPPED, got ${productMappingOutcome}.`
+            );
+          }
+          manualActionReasons.push(
+            `Unmapped product ${productFixture?.productCode ?? fixture.productKey} requires manual ProductMapping.`
+          );
+          if (crmDealId) {
+            const soRes = await salesOrderSync.syncSalesOrder({
+              crmDealId,
+              vatRate: '5.00',
+              taxMode,
+              dryRun: true,
+              ensureDemoMapping: false,
+              correlationId,
+            });
+            if (
+              soRes.outcome === 'CREATED' ||
+              soRes.outcome === 'EXISTING_MAPPING' ||
+              soRes.outcome === 'DRY_RUN_CREATE_PLANNED'
+            ) {
+              errors.push(
+                `Safeguard violation: S14 must remain blocked for unmapped product, got Sales Order outcome ${soRes.outcome}.`
+              );
+              salesOrderOutcome = soRes.outcome;
+            } else {
+              if (soRes.blockerReason ?? soRes.failureReason) {
+                blockers.push(String(soRes.blockerReason ?? soRes.failureReason));
+              }
+              salesOrderOutcome =
+                soRes.outcome === 'BLOCKED_PRECONDITION' &&
+                productMappingOutcome === 'INTENTIONALLY_UNMAPPED'
+                  ? 'BLOCKED_PRODUCT_MAPPING'
+                  : soRes.outcome;
+            }
+          } else {
+            salesOrderOutcome = 'BLOCKED_PRODUCT_MAPPING';
+          }
+          milestoneScheduleOutcome = 'BLOCKED_UNMAPPED_PRODUCT';
+        } else if (crmDealId) {
+          const soRes = await salesOrderSync.syncSalesOrder({
+            crmDealId,
+            vatRate: '5.00',
+            taxMode,
+            dryRun: true,
+            ensureDemoMapping: false,
+            correlationId,
+          });
+          salesOrderOutcome = soRes.outcome;
+          if (
+            soRes.outcome !== 'EXISTING_MAPPING' &&
+            soRes.outcome !== 'DRY_RUN_CREATE_PLANNED'
+          ) {
+            blockers.push(
+              soRes.blockerReason ?? soRes.failureReason ?? `Sales Order dry-run blocked (${soRes.outcome}).`
+            );
+            milestoneScheduleOutcome = isPastDueScenario
+              ? 'MANUAL_EXECUTION_ONLY_PAST_DUE'
+              : 'BLOCKED_PRECONDITION';
+          } else if (soRes.outcome === 'EXISTING_MAPPING') {
+            const signRes = await milestoneInvoice.issueMilestoneInvoice({
+              crmDealId,
+              milestoneType: 'SIGNING',
+              dryRun: true,
+              deferPastDueAutoDispatch: true,
+              correlationId,
+            });
+            signingDryRunOutcome = signRes.outcome;
+            const dueRes = await milestoneInvoice.processDueScheduledInvoices({
+              crmDealId,
+              dryRun: true,
+              correlationId,
+            });
+            dueProcessDryRunResults = dueRes.results.map((r) => ({
+              milestoneType: r.milestoneType,
+              outcome: r.outcome,
+            }));
+            milestoneScheduleOutcome = isPastDueScenario
+              ? 'MANUAL_EXECUTION_ONLY_PAST_DUE'
+              : dueProcessDryRunResults.length > 0
+                ? 'DUE_INVOICES_DRY_RUN_READY'
+                : `SIGNING_${signRes.outcome}`;
+          } else {
+            milestoneScheduleOutcome = isPastDueScenario
+              ? 'MANUAL_EXECUTION_ONLY_PAST_DUE'
+              : 'FUTURE_SCHEDULE_PLANNED';
+          }
+        } else {
+          salesOrderOutcome = 'CRM_DEAL_NOT_SEEDED';
+          milestoneScheduleOutcome = isPastDueScenario
+            ? 'MANUAL_EXECUTION_ONLY_PAST_DUE'
+            : 'CRM_DEAL_NOT_SEEDED';
+        }
+
+        if (fixture.scenarioCode === 'S15_FAILED_SYNC_MANUAL_RETRY') {
+          manualActionReasons.push(
+            'Scenario S15 verifies operator manual retry of FAILED IntegrationEvent.'
+          );
+        }
+        if (
+          blockers.length > 0 &&
+          fixture.expectedBooksDisposition !== 'INTENTIONALLY_BLOCKED_AMBIGUOUS_CUSTOMER' &&
+          fixture.expectedBooksDisposition !== 'INTENTIONALLY_BLOCKED_UNMAPPED_PRODUCT'
+        ) {
+          manualActionReasons.push(`Dry-run preconditions/blockers require operator step (${blockers.length}).`);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        errors.push(msg);
+        manualActionReasons.push(`Audit inspection error: ${msg}`);
+      }
+
+      const requiresManualAction = manualActionReasons.length > 0 || errors.length > 0;
+
+      incrementAuditCounter(byDisposition, fixture.expectedBooksDisposition);
+      incrementAuditCounter(byCustomerMappingOutcome, customerMappingOutcome);
+      incrementAuditCounter(byProductMappingOutcome, productMappingOutcome);
+      incrementAuditCounter(bySalesOrderOutcome, salesOrderOutcome);
+      incrementAuditCounter(byMilestoneScheduleOutcome, milestoneScheduleOutcome);
+
+      if (requiresManualAction) manualActionScenarioCodes.push(fixture.scenarioCode);
+      if (isPastDueScenario) pastDueScenarioCodes.push(fixture.scenarioCode);
+      if (blockers.length > 0) scenariosWithBlockersCount += 1;
+      if (errors.length > 0) scenariosWithErrorsCount += 1;
+
+      scenarios.push({
+        scenarioNumber: fixture.scenarioNumber,
+        scenarioCode: fixture.scenarioCode,
+        dealKey: fixture.dealKey,
+        dealName: fixture.dealName,
+        crmDealId,
+        disposition: fixture.expectedBooksDisposition,
+        customerMappingOutcome,
+        productMappingOutcome,
+        salesOrderOutcome,
+        milestoneScheduleOutcome,
+        requiresManualAction,
+        manualActionReasons,
+        isPastDueScenario,
+        pastDueMilestones,
+        goLiveDate: fixture.goLiveDate,
+        milestonePreview: {
+          pastDueMilestones,
+          futureMilestones,
+          signingDryRunOutcome,
+          dueProcessDryRunResults,
+        },
+        blockers,
+        errors,
+      });
+    }
+
+    return {
+      mode: 'DRY_RUN_AUDIT',
+      strictDryRun: true,
+      mutationsPerformed: 0,
+      generatedAt: currentNow.toISOString(),
+      correlationId,
+      taxMode,
+      preservedDemoRecords: {
+        originalDemo: PRESERVED_LIVE_DEMO_RECORDS,
+        dualInvoiceDemo: PRESERVED_DUAL_INVOICE_DEMO_RECORDS,
+      },
+      totals: {
+        totalScenarios: scenarios.length,
+        byDisposition,
+        byCustomerMappingOutcome,
+        byProductMappingOutcome,
+        bySalesOrderOutcome,
+        byMilestoneScheduleOutcome,
+        manualActionRequiredCount: manualActionScenarioCodes.length,
+        manualActionScenarioCodes,
+        pastDueScenarioCount: pastDueScenarioCodes.length,
+        pastDueScenarioCodes,
+        scenariosWithBlockersCount,
+        scenariosWithErrorsCount,
+      },
+      productMappingAudit,
+      scenarios,
+    };
+  }
+
   return {
     syncProductMappings,
     syncAllEligibleCustomers,
     runPerDeal,
+    auditAllScenarios,
   };
 }
 
