@@ -36,6 +36,7 @@
     "invoice:schedule": "npm --workspace=backend run invoice:schedule --",
     "invoice:signing": "npm --workspace=backend run invoice:signing --",
     "invoice:process-due": "npm --workspace=backend run invoice:process-due --",
+    "invoice:recover-go-live": "npm --workspace=backend run invoice:recover-go-live --",
     "payment:demo": "npm --workspace=backend run payment:demo --",
     "reconcile:books": "npm --workspace=backend run reconcile:books --"
   },

@@ -25,6 +25,7 @@
     "invoice:schedule": "tsx src/scripts/scheduleDemoMilestones.ts",
     "invoice:signing": "tsx src/scripts/createSigningInvoice.ts",
     "invoice:process-due": "tsx src/scripts/processScheduledInvoices.ts",
+    "invoice:recover-go-live": "tsx src/scripts/recoverDualInvoiceGoLiveJob.ts",
     "payment:demo": "tsx src/scripts/recordDemoPayment.ts",
     "reconcile:books": "tsx src/scripts/reconcileBooks.ts"
   },
