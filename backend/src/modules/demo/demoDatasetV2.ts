@@ -28,6 +28,21 @@ export const PRESERVED_LIVE_DEMO_RECORDS = {
   zohoPaymentId: '12406000000006195',
 } as const;
 
+export const PRESERVED_DUAL_INVOICE_DEMO_RECORDS = {
+  customerName: 'Complyance Dual-Invoice Sandbox LLC',
+  crmAccountId: '8626000000270001',
+  crmDealId: '8626000000271003',
+  crmProductCode: DEMO_PRODUCT_CODE,
+  zohoContactId: '12406000000009020',
+  zohoSalesOrderId: '12406000000009030',
+} as const;
+
+export type ExpectedBooksDisposition =
+  | 'CREATE_BOOKS_SO'
+  | 'PENDING_NO_SO'
+  | 'INTENTIONALLY_BLOCKED_AMBIGUOUS_CUSTOMER'
+  | 'INTENTIONALLY_BLOCKED_UNMAPPED_PRODUCT';
+
 export type ScenarioExecutionTrack =
   | 'PRESERVED_LIVE_DEMO'
   | 'CRM_FIXTURE_AND_BOOKS_WORKFLOW'
@@ -61,6 +76,7 @@ export interface DemoDealFixtureV2 {
   scenarioName: string;
   executionTrack: ScenarioExecutionTrack;
   isSimulatedLocalScenario: boolean;
+  expectedBooksDisposition: ExpectedBooksDisposition;
   dealKey: string;
   dealName: string;
   customerKey: string;
@@ -241,6 +257,22 @@ export const DEMO_CUSTOMERS_V2: DemoCustomerFixtureV2[] = [
   },
 ];
 
+function makeV2ProductSku(
+  key: string,
+  productCode: string,
+  productName: string,
+  unitPrice: number
+): DemoProductFixtureV2 {
+  return {
+    key,
+    productCode,
+    productName,
+    unitPrice,
+    mappedBooksItemId: null,
+    requiresManualMapping: false,
+  };
+}
+
 export const DEMO_PRODUCTS_V2: DemoProductFixtureV2[] = [
   {
     key: 'prod-erp-mapped',
@@ -257,6 +289,22 @@ export const DEMO_PRODUCTS_V2: DemoProductFixtureV2[] = [
     mappedBooksItemId: null,
     requiresManualMapping: true,
   },
+  makeV2ProductSku('prod-v2-060k', 'COMPLY-V2-ERP-060K', 'ERP Rollout Package (60K AED)', 60000),
+  makeV2ProductSku('prod-v2-070k', 'COMPLY-V2-ERP-070K', 'ERP Rollout Package (70K AED)', 70000),
+  makeV2ProductSku('prod-v2-075k', 'COMPLY-V2-ERP-075K', 'ERP Customs EDI Package (75K AED)', 75000),
+  makeV2ProductSku('prod-v2-080k', 'COMPLY-V2-ERP-080K', 'ERP Core Phase 1 Package (80K AED)', 80000),
+  makeV2ProductSku('prod-v2-085k', 'COMPLY-V2-ERP-085K', 'ERP Warehouse WMS Package (85K AED)', 85000),
+  makeV2ProductSku('prod-v2-090k', 'COMPLY-V2-ERP-090K', 'ERP Analytics Suite (90K AED)', 90000),
+  makeV2ProductSku('prod-v2-095k', 'COMPLY-V2-ERP-095K', 'ERP Enterprise Tier (95K AED)', 95000),
+  makeV2ProductSku('prod-v2-100k', 'COMPLY-V2-ERP-100K', 'ERP Automation Rollout (100K AED)', 100000),
+  makeV2ProductSku('prod-v2-110k', 'COMPLY-V2-ERP-110K', 'ERP PropTech Ledger (110K AED)', 110000),
+  makeV2ProductSku('prod-v2-115k', 'COMPLY-V2-ERP-115K', 'ERP Procurement Suite (115K AED)', 115000),
+  makeV2ProductSku('prod-v2-130k', 'COMPLY-V2-ERP-130K', 'ERP Terminal Dispatch (130K AED)', 130000),
+  makeV2ProductSku('prod-v2-140k', 'COMPLY-V2-ERP-140K', 'ERP Cloud OSS Suite (140K AED)', 140000),
+  makeV2ProductSku('prod-v2-150k', 'COMPLY-V2-ERP-150K', 'ERP Billing Modernization (150K AED)', 150000),
+  makeV2ProductSku('prod-v2-160k', 'COMPLY-V2-ERP-160K', 'ERP Cross-Invoice Suite (160K AED)', 160000),
+  makeV2ProductSku('prod-v2-180k', 'COMPLY-V2-ERP-180K', 'ERP Full-Cycle Suite (180K AED)', 180000),
+  makeV2ProductSku('prod-v2-200k', 'COMPLY-V2-ERP-200K', 'ERP Grid Procurement (200K AED)', 200000),
 ];
 
 export const DEMO_DEALS_V2: DemoDealFixtureV2[] = [
@@ -266,16 +314,17 @@ export const DEMO_DEALS_V2: DemoDealFixtureV2[] = [
     scenarioName: 'Closed Won deal with no Sales Order yet',
     executionTrack: 'CRM_FIXTURE_AND_BOOKS_WORKFLOW',
     isSimulatedLocalScenario: false,
+    expectedBooksDisposition: 'PENDING_NO_SO',
     dealKey: 'deal-v2-01',
     dealName: 'Crescent Dune ERP Core — Phase 1 [S01]',
     customerKey: 'cust-v2-01',
-    productKey: 'prod-erp-mapped',
+    productKey: 'prod-v2-080k',
     stage: 'Closed Won',
     amountSubtotalAed: 80000,
     closingDate: '2026-11-28',
     goLiveDate: '2027-01-15T09:00:00+04:00',
     expectedBehavior: 'CRM Closed Won deal staged with Integration_Status=pending; 0 Sales Orders until sync runs.',
-    booksWorkflowPlan: 'CRM fixture only; pending salesOrderSyncService execution.',
+    booksWorkflowPlan: 'CRM fixture + customer synced only; 0 Sales Orders / 0 Invoices until SO sync runs.',
   },
   {
     scenarioNumber: 2,
@@ -283,16 +332,17 @@ export const DEMO_DEALS_V2: DemoDealFixtureV2[] = [
     scenarioName: 'Closed Won deal with Sales Order created',
     executionTrack: 'CRM_FIXTURE_AND_BOOKS_WORKFLOW',
     isSimulatedLocalScenario: false,
+    expectedBooksDisposition: 'CREATE_BOOKS_SO',
     dealKey: 'deal-v2-02',
     dealName: 'Palm Horizon POS Rollout [S02]',
     customerKey: 'cust-v2-02',
-    productKey: 'prod-erp-mapped',
+    productKey: 'prod-v2-100k',
     stage: 'Closed Won',
     amountSubtotalAed: 100000,
     closingDate: '2026-11-27',
     goLiveDate: '2027-01-20T09:00:00+04:00',
     expectedBehavior: 'Sales Order created in Zoho Books; milestones persisted; 0% invoiced, Integration_Status=synced.',
-    booksWorkflowPlan: 'Requires customerSyncService + salesOrderSyncService.',
+    booksWorkflowPlan: 'Requires customerSync + salesOrderSync (AED 105,000 gross w/ DEMO_SIMULATED_VAT) + scheduleMilestonesOnly.',
   },
   {
     scenarioNumber: 3,
@@ -300,6 +350,7 @@ export const DEMO_DEALS_V2: DemoDealFixtureV2[] = [
     scenarioName: 'Signing invoice created',
     executionTrack: 'CRM_FIXTURE_AND_BOOKS_WORKFLOW',
     isSimulatedLocalScenario: false,
+    expectedBooksDisposition: 'CREATE_BOOKS_SO',
     dealKey: 'deal-v2-03',
     dealName: 'Albatross Maritime Finance Suite [S03]',
     customerKey: 'cust-v2-03',
@@ -309,7 +360,7 @@ export const DEMO_DEALS_V2: DemoDealFixtureV2[] = [
     closingDate: '2026-11-26',
     goLiveDate: '2027-02-01T09:00:00+04:00',
     expectedBehavior: 'Signing 50% milestone invoice issued; Go-live & Final remain scheduled OutboxEvents.',
-    booksWorkflowPlan: 'Requires SO sync + milestoneInvoiceService(SIGNING).',
+    booksWorkflowPlan: 'Requires SO sync (reuses COMPLY-DEMO-ERP-001) + SIGNING invoice (AED 63,000.00).',
   },
   {
     scenarioNumber: 4,
@@ -317,40 +368,43 @@ export const DEMO_DEALS_V2: DemoDealFixtureV2[] = [
     scenarioName: 'Partially invoiced deal',
     executionTrack: 'CRM_FIXTURE_AND_BOOKS_WORKFLOW',
     isSimulatedLocalScenario: false,
+    expectedBooksDisposition: 'CREATE_BOOKS_SO',
     dealKey: 'deal-v2-04',
     dealName: 'Oasis Grid Procurement ERP [S04]',
     customerKey: 'cust-v2-04',
-    productKey: 'prod-erp-mapped',
+    productKey: 'prod-v2-200k',
     stage: 'Closed Won',
     amountSubtotalAed: 200000,
     closingDate: '2026-11-25',
     goLiveDate: '2027-02-10T09:00:00+04:00',
     expectedBehavior: 'Invoiced_Percentage = 50.00%, Uninvoiced_Amount = 50% of SO total.',
-    booksWorkflowPlan: 'Requires SO sync + Signing invoice.',
+    booksWorkflowPlan: 'Requires SO sync (AED 210,000 gross) + Signing invoice (AED 105,000.00).',
   },
   {
     scenarioNumber: 5,
     scenarioCode: 'S05_FULLY_INVOICED_DEAL',
     scenarioName: 'Fully invoiced deal',
-    executionTrack: 'WEBHOOK_AND_SIMULATED_VERIFICATION',
-    isSimulatedLocalScenario: true,
+    executionTrack: 'CRM_FIXTURE_AND_BOOKS_WORKFLOW',
+    isSimulatedLocalScenario: false,
+    expectedBooksDisposition: 'CREATE_BOOKS_SO',
     dealKey: 'deal-v2-05',
     dealName: 'Falcon Crest Billing Modernization [S05]',
     customerKey: 'cust-v2-05',
-    productKey: 'prod-erp-mapped',
+    productKey: 'prod-v2-150k',
     stage: 'Closed Won',
     amountSubtotalAed: 150000,
     closingDate: '2026-08-01',
     goLiveDate: '2026-08-20T09:00:00+04:00',
     expectedBehavior: 'All 3 milestones (50/30/20) invoiced -> Invoiced_Percentage = 100.00%, Uninvoiced_Amount = 0.00.',
-    booksWorkflowPlan: 'Simulated multi-milestone full invoicing schedule.',
+    booksWorkflowPlan: 'Historical go-live (2026-08-20, manualExecutionOnly during setup); explicit per-deal execution issues all 3 milestones.',
   },
   {
     scenarioNumber: 6,
     scenarioCode: 'S06_PARTIALLY_PAID_INVOICE',
     scenarioName: 'Partially paid invoice',
-    executionTrack: 'PRESERVED_LIVE_DEMO',
+    executionTrack: 'CRM_FIXTURE_AND_BOOKS_WORKFLOW',
     isSimulatedLocalScenario: false,
+    expectedBooksDisposition: 'CREATE_BOOKS_SO',
     dealKey: 'deal-v2-06',
     dealName: 'Red Sand Treasury ERP [S06]',
     customerKey: 'cust-v2-06',
@@ -358,9 +412,9 @@ export const DEMO_DEALS_V2: DemoDealFixtureV2[] = [
     stage: 'Closed Won',
     amountSubtotalAed: 120000,
     closingDate: '2026-11-28',
-    goLiveDate: '2026-12-15T09:00:00+04:00',
-    expectedBehavior: 'AED 20,000 collected against AED 63,000 signing invoice -> PARTIALLY_PAID, balance 43,000.00 (15.87%).',
-    booksWorkflowPlan: 'Already verified live on Preserved Deal 8626000000268001 / INV-000001 / PAY-1 (12406000000006195).',
+    goLiveDate: '2027-02-15T09:00:00+04:00',
+    expectedBehavior: 'Partial payment collected against signing invoice -> PARTIALLY_PAID balance remaining.',
+    booksWorkflowPlan: 'Requires SO + Signing invoice (AED 63,000.00) + partial payment (AED 20,000.00); preserves 8626000000268001 untouched.',
   },
   {
     scenarioNumber: 7,
@@ -368,50 +422,53 @@ export const DEMO_DEALS_V2: DemoDealFixtureV2[] = [
     scenarioName: 'Fully paid invoice',
     executionTrack: 'CRM_FIXTURE_AND_BOOKS_WORKFLOW',
     isSimulatedLocalScenario: false,
+    expectedBooksDisposition: 'CREATE_BOOKS_SO',
     dealKey: 'deal-v2-07',
     dealName: 'Cedar Peak Analytics Platform [S07]',
     customerKey: 'cust-v2-07',
-    productKey: 'prod-erp-mapped',
+    productKey: 'prod-v2-090k',
     stage: 'Closed Won',
     amountSubtotalAed: 90000,
     closingDate: '2026-11-20',
     goLiveDate: '2027-01-10T09:00:00+04:00',
     expectedBehavior: 'Signing invoice paid in full -> Invoice.status = PAID, balanceDue = 0.00, Milestone = PAID.',
-    booksWorkflowPlan: 'Requires SO + Signing invoice + full payment.',
+    booksWorkflowPlan: 'Requires SO (AED 94,500 gross) + Signing invoice (AED 47,250.00) + full payment.',
   },
   {
     scenarioNumber: 8,
     scenarioCode: 'S08_MULTIPLE_INVOICES_ONE_DEAL',
     scenarioName: 'Multiple invoices against one deal',
-    executionTrack: 'WEBHOOK_AND_SIMULATED_VERIFICATION',
-    isSimulatedLocalScenario: true,
+    executionTrack: 'CRM_FIXTURE_AND_BOOKS_WORKFLOW',
+    isSimulatedLocalScenario: false,
+    expectedBooksDisposition: 'CREATE_BOOKS_SO',
     dealKey: 'deal-v2-08',
     dealName: 'Pearl Harbor Plant Automation [S08]',
     customerKey: 'cust-v2-08',
-    productKey: 'prod-erp-mapped',
+    productKey: 'prod-v2-100k',
     stage: 'Closed Won',
     amountSubtotalAed: 100000,
     closingDate: '2026-10-01',
     goLiveDate: '2026-11-01T09:00:00+04:00',
-    expectedBehavior: 'Two invoices (Signing 50% + Go-live 30%) active under one SO -> 80.00% invoiced, Final 20% pending.',
-    booksWorkflowPlan: 'Simulated multi-invoice deal graph.',
+    expectedBehavior: 'Two invoices (Signing 50% + Go-live 30%) active under one SO -> 80.00% invoiced, Final 20% pending (2027-01-30).',
+    booksWorkflowPlan: 'Past go-live (2026-11-01, manualExecutionOnly during setup); explicit per-deal execution issues SIGNING + GO_LIVE.',
   },
   {
     scenarioNumber: 9,
     scenarioCode: 'S09_OVERDUE_INVOICE',
     scenarioName: 'Overdue invoice across aging buckets',
-    executionTrack: 'WEBHOOK_AND_SIMULATED_VERIFICATION',
-    isSimulatedLocalScenario: true,
+    executionTrack: 'CRM_FIXTURE_AND_BOOKS_WORKFLOW',
+    isSimulatedLocalScenario: false,
+    expectedBooksDisposition: 'CREATE_BOOKS_SO',
     dealKey: 'deal-v2-09',
     dealName: 'Skyline PropTech Ledger [S09]',
     customerKey: 'cust-v2-09',
-    productKey: 'prod-erp-mapped',
+    productKey: 'prod-v2-110k',
     stage: 'Closed Won',
     amountSubtotalAed: 110000,
     closingDate: '2026-08-15',
     goLiveDate: '2026-09-01T09:00:00+04:00',
     expectedBehavior: 'Unpaid overdue invoice balances enter exact 1-30 / 31-60 / 61-90 / 90+ aging buckets & Overdue_Amount.',
-    booksWorkflowPlan: 'Simulated past-due invoice aging test.',
+    booksWorkflowPlan: 'Historical go-live (2026-09-01, manualExecutionOnly during setup); unpaid invoice reconciled for aging verification.',
   },
   {
     scenarioNumber: 10,
@@ -419,74 +476,79 @@ export const DEMO_DEALS_V2: DemoDealFixtureV2[] = [
     scenarioName: 'Upcoming milestone invoice',
     executionTrack: 'CRM_FIXTURE_AND_BOOKS_WORKFLOW',
     isSimulatedLocalScenario: false,
+    expectedBooksDisposition: 'CREATE_BOOKS_SO',
     dealKey: 'deal-v2-10',
     dealName: 'Mirage Cloud OSS Integration [S10]',
     customerKey: 'cust-v2-10',
-    productKey: 'prod-erp-mapped',
+    productKey: 'prod-v2-140k',
     stage: 'Closed Won',
     amountSubtotalAed: 140000,
     closingDate: '2026-11-28',
     goLiveDate: '2027-03-01T09:00:00+04:00',
     expectedBehavior: 'Go-live (2027-03-01) and Final (2027-05-30) stored in OutboxEvent; early execution returns BLOCKED_NOT_DUE.',
-    booksWorkflowPlan: 'Persistent DB OutboxEvent schedule verified via processDueScheduledInvoices.',
+    booksWorkflowPlan: 'Requires SO sync (AED 147,000 gross) + scheduleMilestonesOnly (future OutboxEvent schedule).',
   },
   {
     scenarioNumber: 11,
     scenarioCode: 'S11_VOIDED_INVOICE',
     scenarioName: 'Voided invoice',
     executionTrack: 'WEBHOOK_AND_SIMULATED_VERIFICATION',
-    isSimulatedLocalScenario: true,
+    isSimulatedLocalScenario: false,
+    expectedBooksDisposition: 'CREATE_BOOKS_SO',
     dealKey: 'deal-v2-11',
     dealName: 'Amber Freight Customs EDI [S11]',
     customerKey: 'cust-v2-11',
-    productKey: 'prod-erp-mapped',
+    productKey: 'prod-v2-075k',
     stage: 'Closed Won',
     amountSubtotalAed: 75000,
     closingDate: '2026-11-10',
     goLiveDate: '2027-01-05T09:00:00+04:00',
     expectedBehavior: 'Voided invoice sets InvoiceStatus.VOID, Milestone=VOID, excluded from totalInvoiced & collections aging.',
-    booksWorkflowPlan: 'Verified via Books webhook / reverseSyncService & aging unit suite.',
+    booksWorkflowPlan: 'SO + Signing invoice in Books; voided in Books/reverse-sync to verify VOID exclusion.',
   },
   {
     scenarioNumber: 12,
     scenarioCode: 'S12_DELETED_INVOICE',
     scenarioName: 'Deleted invoice',
     executionTrack: 'WEBHOOK_AND_SIMULATED_VERIFICATION',
-    isSimulatedLocalScenario: true,
+    isSimulatedLocalScenario: false,
+    expectedBooksDisposition: 'CREATE_BOOKS_SO',
     dealKey: 'deal-v2-12',
     dealName: 'Northstar Warehouse WMS [S12]',
     customerKey: 'cust-v2-12',
-    productKey: 'prod-erp-mapped',
+    productKey: 'prod-v2-085k',
     stage: 'Closed Won',
     amountSubtotalAed: 85000,
     closingDate: '2026-11-12',
     goLiveDate: '2027-01-12T09:00:00+04:00',
     expectedBehavior: '404 / code 1002 sets InvoiceStatus.DELETED; delayed non-delete webhooks cannot resurrect deleted invoice.',
-    booksWorkflowPlan: 'Verified via reverseSyncService delete & non-resurrection tests.',
+    booksWorkflowPlan: 'SO + Signing invoice synced; delete + reverse-sync non-resurrection verified.',
   },
   {
     scenarioNumber: 13,
     scenarioCode: 'S13_AMBIGUOUS_CUSTOMER_MATCH',
     scenarioName: 'Ambiguous customer match requiring manual resolution',
     executionTrack: 'CRM_FIXTURE_MANUAL_EXCEPTION',
-    isSimulatedLocalScenario: true,
+    isSimulatedLocalScenario: false,
+    expectedBooksDisposition: 'INTENTIONALLY_BLOCKED_AMBIGUOUS_CUSTOMER',
     dealKey: 'deal-v2-13',
     dealName: 'Emerald Energy Duplicate Name Check [S13]',
     customerKey: 'cust-v2-13',
-    productKey: 'prod-erp-mapped',
+    productKey: 'prod-v2-095k',
     stage: 'Closed Won',
     amountSubtotalAed: 95000,
     closingDate: '2026-11-28',
     goLiveDate: '2027-02-15T09:00:00+04:00',
     expectedBehavior: 'Multiple Books contact candidates force CustomerMatchStatus.AMBIGUOUS + persisted CustomerMatchCandidate rows; no auto-create.',
-    booksWorkflowPlan: 'Verified via customerSyncService ambiguity workflow.',
+    booksWorkflowPlan: 'INTENTIONALLY BLOCKED: customerSync ambiguity prevents automatic Books Contact/SO creation until manually resolved.',
   },
   {
     scenarioNumber: 14,
     scenarioCode: 'S14_UNMAPPED_PRODUCT',
     scenarioName: 'Unmapped CRM product requiring manual mapping',
     executionTrack: 'CRM_FIXTURE_MANUAL_EXCEPTION',
-    isSimulatedLocalScenario: true,
+    isSimulatedLocalScenario: false,
+    expectedBooksDisposition: 'INTENTIONALLY_BLOCKED_UNMAPPED_PRODUCT',
     dealKey: 'deal-v2-14',
     dealName: 'Gulf Meridian Legacy Migration [S14]',
     customerKey: 'cust-v2-14',
@@ -496,116 +558,122 @@ export const DEMO_DEALS_V2: DemoDealFixtureV2[] = [
     closingDate: '2026-11-28',
     goLiveDate: '2027-02-20T09:00:00+04:00',
     expectedBehavior: 'Deal linked to unmapped COMPLY-UNMAPPED-V2-014 is blocked cleanly without guessing a Books Item.',
-    booksWorkflowPlan: 'Rejected before Books Sales Order POST with BLOCKED_UNMAPPED_ITEM.',
+    booksWorkflowPlan: 'INTENTIONALLY BLOCKED: customer synced, Books Sales Order blocked with BLOCKED_PRODUCT_MAPPING.',
   },
   {
     scenarioNumber: 15,
     scenarioCode: 'S15_FAILED_SYNC_MANUAL_RETRY',
     scenarioName: 'Failed synchronization requiring manual retry',
     executionTrack: 'WEBHOOK_AND_SIMULATED_VERIFICATION',
-    isSimulatedLocalScenario: true,
+    isSimulatedLocalScenario: false,
+    expectedBooksDisposition: 'CREATE_BOOKS_SO',
     dealKey: 'deal-v2-15',
     dealName: 'Silverline Terminal Dispatch [S15]',
     customerKey: 'cust-v2-15',
-    productKey: 'prod-erp-mapped',
+    productKey: 'prod-v2-130k',
     stage: 'Closed Won',
     amountSubtotalAed: 130000,
     closingDate: '2026-11-18',
     goLiveDate: '2027-01-25T09:00:00+04:00',
     expectedBehavior: 'Failed IntegrationEvent exposes sanitized error and authorized POST /api/finance/events/:id/retry.',
-    booksWorkflowPlan: 'Verified via dashboardService retry & reverseSync recovery.',
+    booksWorkflowPlan: 'Customer + SO synced; FAILED event visibility & manual retry workflow.',
   },
   {
     scenarioNumber: 16,
     scenarioCode: 'S16_DUPLICATE_CLOSED_WON_EVENT',
     scenarioName: 'Duplicate Closed Won event',
     executionTrack: 'WEBHOOK_AND_SIMULATED_VERIFICATION',
-    isSimulatedLocalScenario: true,
+    isSimulatedLocalScenario: false,
+    expectedBooksDisposition: 'CREATE_BOOKS_SO',
     dealKey: 'deal-v2-16',
     dealName: 'Crescent Dune Phase 2 Idempotency [S16]',
     customerKey: 'cust-v2-01',
-    productKey: 'prod-erp-mapped',
+    productKey: 'prod-v2-060k',
     stage: 'Closed Won',
     amountSubtotalAed: 60000,
     closingDate: '2026-11-28',
     goLiveDate: '2027-03-10T09:00:00+04:00',
     expectedBehavior: 'Concurrent or repeat Closed Won runs acquire pg_advisory_xact_lock + Outbox lease and create at most 1 SO.',
-    booksWorkflowPlan: 'Verified via salesOrderSync concurrency & duplicate webhook deduplication.',
+    booksWorkflowPlan: 'SO sync run twice under idempotency lock -> single Books SO reused (EXISTING_MAPPING).',
   },
   {
     scenarioNumber: 17,
     scenarioCode: 'S17_OUT_OF_ORDER_EVENT',
     scenarioName: 'Out-of-order event',
     executionTrack: 'WEBHOOK_AND_SIMULATED_VERIFICATION',
-    isSimulatedLocalScenario: true,
+    isSimulatedLocalScenario: false,
+    expectedBooksDisposition: 'CREATE_BOOKS_SO',
     dealKey: 'deal-v2-17',
     dealName: 'Palm Horizon Out-of-Order Sync [S17]',
     customerKey: 'cust-v2-02',
-    productKey: 'prod-erp-mapped',
+    productKey: 'prod-v2-070k',
     stage: 'Closed Won',
     amountSubtotalAed: 70000,
     closingDate: '2026-11-28',
     goLiveDate: '2027-03-15T09:00:00+04:00',
     expectedBehavior: 'Stale older webhooks marked STALE_EVENT without state regression; payment-before-invoice auto-fetches missing invoice.',
-    booksWorkflowPlan: 'Verified via reverseSyncService stale & out-of-order tests.',
+    booksWorkflowPlan: 'SO + Signing invoice synced; stale webhook replay returns STALE_EVENT cleanly.',
   },
   {
     scenarioNumber: 18,
     scenarioCode: 'S18_PAYMENT_ACROSS_MULTIPLE_INVOICES',
     scenarioName: 'Payment allocated across multiple invoices (incl. cross-deal)',
     executionTrack: 'WEBHOOK_AND_SIMULATED_VERIFICATION',
-    isSimulatedLocalScenario: true,
+    isSimulatedLocalScenario: false,
+    expectedBooksDisposition: 'CREATE_BOOKS_SO',
     dealKey: 'deal-v2-18',
     dealName: 'Albatross Cross-Invoice Treasury [S18]',
     customerKey: 'cust-v2-03',
-    productKey: 'prod-erp-mapped',
+    productKey: 'prod-v2-160k',
     stage: 'Closed Won',
     amountSubtotalAed: 160000,
     closingDate: '2026-11-22',
     goLiveDate: '2027-01-30T09:00:00+04:00',
     expectedBehavior: 'Single Zoho Payment allocated across two invoices (or two deals) splits PaymentAllocation accurately with zero double-counting.',
-    booksWorkflowPlan: 'Verified via PaymentAllocation per-deal metric & aging math.',
+    booksWorkflowPlan: 'SO + Signing invoice for cust-v2-03; combined Books payment splits accurately across S03 & S18.',
   },
   {
     scenarioNumber: 19,
     scenarioCode: 'S19_PAYMENT_REVERSAL_OR_UNAPPLIED',
     scenarioName: 'Payment reversal or unapplied payment',
     executionTrack: 'WEBHOOK_AND_SIMULATED_VERIFICATION',
-    isSimulatedLocalScenario: true,
+    isSimulatedLocalScenario: false,
+    expectedBooksDisposition: 'CREATE_BOOKS_SO',
     dealKey: 'deal-v2-19',
     dealName: 'Oasis Grid Payment Reversal [S19]',
     customerKey: 'cust-v2-04',
-    productKey: 'prod-erp-mapped',
+    productKey: 'prod-v2-115k',
     stage: 'Closed Won',
     amountSubtotalAed: 115000,
     closingDate: '2026-11-19',
     goLiveDate: '2027-02-05T09:00:00+04:00',
     expectedBehavior: 'Voided/deleted/unapplied payment reverses allocation, sets VOID/UNAPPLIED, restores invoice balanceDue & CRM metrics.',
-    booksWorkflowPlan: 'Verified via reverseSyncService reversal & unapply tests.',
+    booksWorkflowPlan: 'SO + Signing invoice + payment reversal check via reverseSyncService.',
   },
   {
     scenarioNumber: 20,
     scenarioCode: 'S20_HEALTHY_FULLY_SYNCHRONIZED_DEAL',
     scenarioName: 'Healthy fully synchronized deal',
-    executionTrack: 'WEBHOOK_AND_SIMULATED_VERIFICATION',
-    isSimulatedLocalScenario: true,
+    executionTrack: 'CRM_FIXTURE_AND_BOOKS_WORKFLOW',
+    isSimulatedLocalScenario: false,
+    expectedBooksDisposition: 'CREATE_BOOKS_SO',
     dealKey: 'deal-v2-20',
     dealName: 'Falcon Crest Full-Cycle Settlement [S20]',
     customerKey: 'cust-v2-05',
-    productKey: 'prod-erp-mapped',
+    productKey: 'prod-v2-180k',
     stage: 'Closed Won',
     amountSubtotalAed: 180000,
     closingDate: '2026-07-01',
     goLiveDate: '2026-08-01T09:00:00+04:00',
     expectedBehavior: 'SO open, 100% invoiced across 3 milestones, 100% collected, 0.00 unpaid/overdue, Integration_Status=synced.',
-    booksWorkflowPlan: 'Verified via end-to-end financial graph & CRM metrics check.',
+    booksWorkflowPlan: 'Historical go-live (2026-08-01, manualExecutionOnly during setup); explicit per-deal execution settles 100%.',
   },
 ];
 
 export interface DatasetV2SeedOperation {
   entityKind: 'Account' | 'Contact' | 'Product' | 'Deal' | 'Deal/Product' | 'PreservedLiveDemo';
   fixtureKey: string;
-  action: 'PRESERVED' | 'CREATE' | 'REUSE_EXISTING' | 'ASSOCIATE' | 'ALREADY_ASSOCIATED' | 'SIMULATED_ONLY_PLAN';
+  action: 'PRESERVED' | 'CREATE' | 'REUSE_EXISTING' | 'ASSOCIATE' | 'ALREADY_ASSOCIATED';
   crmId: string | null;
   details: string;
 }
@@ -616,25 +684,58 @@ export interface DemoDatasetV2Report {
   generatedAt: string;
   correlationId: string;
   preservedLiveRecords: typeof PRESERVED_LIVE_DEMO_RECORDS;
+  preservedDualInvoiceRecords: typeof PRESERVED_DUAL_INVOICE_DEMO_RECORDS;
   counts: {
     preservedCustomers: number;
     v2FictionalCustomers: number;
     totalCustomersRepresented: number;
     v2Products: number;
+    v2MappedProducts: number;
+    v2UnmappedProducts: number;
     preservedDeals: number;
     v2Deals: number;
     totalDealsRepresented: number;
     scenariosCovered: number;
+    eligibleForBooksSalesOrder: number;
+    intentionallyBlockedScenarios: number;
   };
+  customers: Array<{
+    customerKey: string;
+    accountName: string;
+    contactEmail: string;
+    crmAccountId: string | null;
+    crmContactId: string | null;
+    expectedBooksCustomerDisposition: 'CREATE_OR_MATCH_IN_BOOKS' | 'INTENTIONALLY_AMBIGUOUS_MANUAL';
+  }>;
+  products: Array<{
+    productKey: string;
+    productCode: string;
+    productName: string;
+    unitPrice: number;
+    crmProductId: string | null;
+    mappedBooksItemId: string | null;
+    requiresManualMapping: boolean;
+    expectedBooksItemAction: 'REUSE_EXISTING_ITEM' | 'CREATE_OR_REUSE_BY_SKU' | 'INTENTIONALLY_UNMAPPED';
+  }>;
   scenarios: Array<{
     scenarioNumber: number;
     scenarioCode: string;
     scenarioName: string;
     executionTrack: ScenarioExecutionTrack;
     isSimulatedLocalScenario: boolean;
+    expectedBooksDisposition: ExpectedBooksDisposition;
     dealKey: string;
     dealName: string;
+    customerKey: string;
     customerName: string;
+    productKey: string;
+    productCode: string;
+    amountSubtotalAed: number;
+    expectedGrossTotalSimulatedVatAed: number;
+    goLiveDate: string;
+    pastGoLiveDeferredToManual: boolean;
+    crmAccountId: string | null;
+    crmContactId: string | null;
     crmDealId: string | null;
     expectedBehavior: string;
     booksWorkflowPlan: string;
@@ -677,6 +778,13 @@ export function createDemoDatasetV2Seeder(crm: DemoSeederCrmClient = createCrmCl
         crmId: PRESERVED_LIVE_DEMO_RECORDS.crmDealId,
         details: `Preserved existing live demo Account (${PRESERVED_LIVE_DEMO_RECORDS.crmAccountId}), Deal (${PRESERVED_LIVE_DEMO_RECORDS.crmDealId}), SO-00001 (${PRESERVED_LIVE_DEMO_RECORDS.zohoSalesOrderId}), INV-000001 (${PRESERVED_LIVE_DEMO_RECORDS.zohoSigningInvoiceId}), PAY-1 (${PRESERVED_LIVE_DEMO_RECORDS.zohoPaymentId}) untouched.`,
       },
+      {
+        entityKind: 'PreservedLiveDemo',
+        fixtureKey: 'preserved-demo-8626000000271003',
+        action: 'PRESERVED',
+        crmId: PRESERVED_DUAL_INVOICE_DEMO_RECORDS.crmDealId,
+        details: `Preserved existing dual-invoice demo Account (${PRESERVED_DUAL_INVOICE_DEMO_RECORDS.crmAccountId}), Deal (${PRESERVED_DUAL_INVOICE_DEMO_RECORDS.crmDealId}), SO (${PRESERVED_DUAL_INVOICE_DEMO_RECORDS.zohoSalesOrderId}) untouched.`,
+      },
     ];
 
     const accountIdByKey = new Map<string, string | null>();
@@ -686,6 +794,12 @@ export function createDemoDatasetV2Seeder(crm: DemoSeederCrmClient = createCrmCl
 
     if (options.offline) {
       for (const c of DEMO_CUSTOMERS_V2) {
+        if (
+          c.accountName === DEMO_ACCOUNT_NAME ||
+          c.accountName === PRESERVED_DUAL_INVOICE_DEMO_RECORDS.customerName
+        ) {
+          throw new Error(`V2 dataset must never overwrite preserved customer "${c.accountName}"`);
+        }
         operations.push({
           entityKind: 'Account',
           fixtureKey: c.key,
@@ -694,13 +808,28 @@ export function createDemoDatasetV2Seeder(crm: DemoSeederCrmClient = createCrmCl
           details: `Offline dry-run plan for ${c.accountName}`,
         });
       }
+      for (const p of DEMO_PRODUCTS_V2) {
+        operations.push({
+          entityKind: 'Product',
+          fixtureKey: p.key,
+          action: p.mappedBooksItemId ? 'REUSE_EXISTING' : 'CREATE',
+          crmId: null,
+          details: `${p.productName} (${p.productCode}, AED ${p.unitPrice})`,
+        });
+      }
       for (const d of DEMO_DEALS_V2) {
+        const prod = productByKey.get(d.productKey);
+        if (!prod || prod.unitPrice !== d.amountSubtotalAed) {
+          throw new Error(
+            `V2 dataset product mismatch on ${d.scenarioCode}: product unitPrice=${prod?.unitPrice} vs deal=${d.amountSubtotalAed}`
+          );
+        }
         operations.push({
           entityKind: 'Deal',
           fixtureKey: d.dealKey,
-          action: d.isSimulatedLocalScenario ? 'SIMULATED_ONLY_PLAN' : 'CREATE',
+          action: 'CREATE',
           crmId: null,
-          details: `[${d.scenarioCode}] ${d.dealName} (${d.amountSubtotalAed} AED)`,
+          details: `[${d.scenarioCode}] ${d.dealName} (${d.amountSubtotalAed} AED, SKU=${prod.productCode})`,
         });
       }
     } else {
@@ -709,10 +838,13 @@ export function createDemoDatasetV2Seeder(crm: DemoSeederCrmClient = createCrmCl
         await Promise.all(modules.map((m) => crm.getModuleFieldsMetadata(m, { correlationId })))
       ).map((r) => r.data);
 
-      // 1. Search-before-create Accounts & Contacts (strictly preserving DEMO_ACCOUNT_NAME)
+      // 1. Search-before-create Accounts & Contacts (strictly preserving existing production demos)
       for (const c of DEMO_CUSTOMERS_V2) {
-        if (c.accountName === DEMO_ACCOUNT_NAME) {
-          throw new Error('V2 dataset must never overwrite Complyance Demo Technologies');
+        if (
+          c.accountName === DEMO_ACCOUNT_NAME ||
+          c.accountName === PRESERVED_DUAL_INVOICE_DEMO_RECORDS.customerName
+        ) {
+          throw new Error(`V2 dataset must never overwrite preserved customer "${c.accountName}"`);
         }
         const existingAcc = await crm.searchModuleRecords(
           'Accounts',
@@ -903,7 +1035,7 @@ export function createDemoDatasetV2Seeder(crm: DemoSeederCrmClient = createCrmCl
           operations.push({
             entityKind: 'Deal',
             fixtureKey: d.dealKey,
-            action: d.isSimulatedLocalScenario ? 'SIMULATED_ONLY_PLAN' : 'CREATE',
+            action: 'CREATE',
             crmId: crmDealId,
             details: `[${d.scenarioCode}] ${d.dealName} (${d.amountSubtotalAed} AED)`,
           });
@@ -946,35 +1078,91 @@ export function createDemoDatasetV2Seeder(crm: DemoSeederCrmClient = createCrmCl
       }
     }
 
+    const nowTime = Date.now();
+    const mappedProductsCount = DEMO_PRODUCTS_V2.filter((p) => !p.requiresManualMapping).length;
+    const unmappedProductsCount = DEMO_PRODUCTS_V2.filter((p) => p.requiresManualMapping).length;
+    const eligibleForBooksSo = DEMO_DEALS_V2.filter(
+      (d) => d.expectedBooksDisposition === 'CREATE_BOOKS_SO'
+    ).length;
+    const intentionallyBlocked = DEMO_DEALS_V2.filter(
+      (d) =>
+        d.expectedBooksDisposition === 'INTENTIONALLY_BLOCKED_AMBIGUOUS_CUSTOMER' ||
+        d.expectedBooksDisposition === 'INTENTIONALLY_BLOCKED_UNMAPPED_PRODUCT'
+    ).length;
+
     return {
       mode: options.offline ? 'OFFLINE_PLAN' : execute ? 'EXECUTED' : 'DRY_RUN',
       marker: DEMO_DATASET_V2_MARKER,
       generatedAt: new Date().toISOString(),
       correlationId,
       preservedLiveRecords: PRESERVED_LIVE_DEMO_RECORDS,
+      preservedDualInvoiceRecords: PRESERVED_DUAL_INVOICE_DEMO_RECORDS,
       counts: {
-        preservedCustomers: 1,
+        preservedCustomers: 2,
         v2FictionalCustomers: DEMO_CUSTOMERS_V2.length,
-        totalCustomersRepresented: 1 + DEMO_CUSTOMERS_V2.length,
+        totalCustomersRepresented: 2 + DEMO_CUSTOMERS_V2.length,
         v2Products: DEMO_PRODUCTS_V2.length,
-        preservedDeals: 1,
+        v2MappedProducts: mappedProductsCount,
+        v2UnmappedProducts: unmappedProductsCount,
+        preservedDeals: 2,
         v2Deals: DEMO_DEALS_V2.length,
-        totalDealsRepresented: 1 + DEMO_DEALS_V2.length,
+        totalDealsRepresented: 2 + DEMO_DEALS_V2.length,
         scenariosCovered: DEMO_DEALS_V2.length,
+        eligibleForBooksSalesOrder: eligibleForBooksSo,
+        intentionallyBlockedScenarios: intentionallyBlocked,
       },
-      scenarios: DEMO_DEALS_V2.map((d) => ({
-        scenarioNumber: d.scenarioNumber,
-        scenarioCode: d.scenarioCode,
-        scenarioName: d.scenarioName,
-        executionTrack: d.executionTrack,
-        isSimulatedLocalScenario: d.isSimulatedLocalScenario,
-        dealKey: d.dealKey,
-        dealName: d.dealName,
-        customerName: customerByKey.get(d.customerKey)?.accountName ?? d.customerKey,
-        crmDealId: dealIdByKey.get(d.dealKey) ?? null,
-        expectedBehavior: d.expectedBehavior,
-        booksWorkflowPlan: d.booksWorkflowPlan,
+      customers: DEMO_CUSTOMERS_V2.map((c) => ({
+        customerKey: c.key,
+        accountName: c.accountName,
+        contactEmail: c.contactEmail,
+        crmAccountId: accountIdByKey.get(c.key) ?? null,
+        crmContactId: contactIdByKey.get(c.key) ?? null,
+        expectedBooksCustomerDisposition:
+          c.key === 'cust-v2-13'
+            ? 'INTENTIONALLY_AMBIGUOUS_MANUAL'
+            : 'CREATE_OR_MATCH_IN_BOOKS',
       })),
+      products: DEMO_PRODUCTS_V2.map((p) => ({
+        productKey: p.key,
+        productCode: p.productCode,
+        productName: p.productName,
+        unitPrice: p.unitPrice,
+        crmProductId: productIdByKey.get(p.key) ?? null,
+        mappedBooksItemId: p.mappedBooksItemId,
+        requiresManualMapping: Boolean(p.requiresManualMapping),
+        expectedBooksItemAction: p.requiresManualMapping
+          ? 'INTENTIONALLY_UNMAPPED'
+          : p.mappedBooksItemId
+            ? 'REUSE_EXISTING_ITEM'
+            : 'CREATE_OR_REUSE_BY_SKU',
+      })),
+      scenarios: DEMO_DEALS_V2.map((d) => {
+        const prod = productByKey.get(d.productKey)!;
+        const parsedGoLive = Date.parse(d.goLiveDate);
+        return {
+          scenarioNumber: d.scenarioNumber,
+          scenarioCode: d.scenarioCode,
+          scenarioName: d.scenarioName,
+          executionTrack: d.executionTrack,
+          isSimulatedLocalScenario: d.isSimulatedLocalScenario,
+          expectedBooksDisposition: d.expectedBooksDisposition,
+          dealKey: d.dealKey,
+          dealName: d.dealName,
+          customerKey: d.customerKey,
+          customerName: customerByKey.get(d.customerKey)?.accountName ?? d.customerKey,
+          productKey: d.productKey,
+          productCode: prod.productCode,
+          amountSubtotalAed: d.amountSubtotalAed,
+          expectedGrossTotalSimulatedVatAed: Math.round(d.amountSubtotalAed * 1.05 * 100) / 100,
+          goLiveDate: d.goLiveDate,
+          pastGoLiveDeferredToManual: Number.isFinite(parsedGoLive) && parsedGoLive <= nowTime,
+          crmAccountId: accountIdByKey.get(d.customerKey) ?? null,
+          crmContactId: contactIdByKey.get(d.customerKey) ?? null,
+          crmDealId: dealIdByKey.get(d.dealKey) ?? null,
+          expectedBehavior: d.expectedBehavior,
+          booksWorkflowPlan: d.booksWorkflowPlan,
+        };
+      }),
       operations,
     };
   }

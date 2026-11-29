@@ -21,15 +21,23 @@ import {
 import { describe, expect, it, vi } from 'vitest';
 import type { ApiLogWriter } from '../backend/src/lib/apiLogWriter';
 import type { TokenProvider } from '../backend/src/lib/zohoHttpClient';
+import { createBooksClient } from '../backend/src/modules/books/booksClient';
 import { createCrmClient } from '../backend/src/modules/crm/crmClient';
 import {
   DEMO_CUSTOMERS_V2,
   DEMO_DATASET_V2_MARKER,
   DEMO_DEALS_V2,
   DEMO_PRODUCTS_V2,
+  PRESERVED_DUAL_INVOICE_DEMO_RECORDS,
   PRESERVED_LIVE_DEMO_RECORDS,
   createDemoDatasetV2Seeder,
 } from '../backend/src/modules/demo/demoDatasetV2';
+import {
+  assertNotPreservedProductionDealId,
+  createDemoDatasetV2Workflow,
+  type ProductMappingRepository,
+} from '../backend/src/modules/demo/demoDatasetV2Workflow';
+import { parseSyncDatasetV2CliArgs } from '../backend/src/scripts/syncDemoDatasetV2';
 import {
   buildFinanceOverview,
   computeCollectionsAging,
@@ -213,12 +221,28 @@ describe('Task 017 — Demo dataset V2, 20-scenario coverage & Prisma.Decimal fi
     expect(dryReport.mode).toBe('DRY_RUN');
     expect(dryReport.marker).toBe(DEMO_DATASET_V2_MARKER);
     expect(dryReport.counts).toMatchObject({
+      preservedCustomers: 2,
       v2FictionalCustomers: 15,
-      totalCustomersRepresented: 16,
+      totalCustomersRepresented: 17,
+      v2Products: DEMO_PRODUCTS_V2.length,
+      preservedDeals: 2,
       v2Deals: 20,
-      totalDealsRepresented: 21,
+      totalDealsRepresented: 22,
       scenariosCovered: 20,
+      eligibleForBooksSalesOrder: 17,
+      intentionallyBlockedScenarios: 2,
     });
+    expect(dryReport.scenarios.every((s) => s.isSimulatedLocalScenario === false)).toBe(true);
+    expect(
+      dryReport.operations.some((op) => (op.action as string) === 'SIMULATED_ONLY_PLAN')
+    ).toBe(false);
+    // Every deal must match its product SKU unitPrice exactly without guessing or price alteration
+    const productByKey = new Map(DEMO_PRODUCTS_V2.map((p) => [p.key, p]));
+    for (const deal of DEMO_DEALS_V2) {
+      const prod = productByKey.get(deal.productKey);
+      expect(prod).toBeDefined();
+      expect(prod!.unitPrice).toBe(deal.amountSubtotalAed);
+    }
     expect(crmAccounts.size).toBe(0);
     expect(crmDeals.size).toBe(0);
 
@@ -523,5 +547,247 @@ describe('Task 017 — Demo dataset V2, 20-scenario coverage & Prisma.Decimal fi
       new Prisma.Decimal('0.00')
     );
     expect(roundCurrency(sumAmounts).equals(oddSchedule.contract.totalAmount)).toBe(true);
+  });
+
+  it('3. syncs V2 product mappings matching exact unit prices, enforces per-deal controls, preserves S13/S14 blocks and production deals, and is idempotent', async () => {
+    expect(() => parseSyncDatasetV2CliArgs([], {})).toThrow(
+      'Specify an explicit action'
+    );
+    expect(() =>
+      parseSyncDatasetV2CliArgs(['--sync-customers', '--issue-signing'], {})
+    ).toThrow('--issue-signing and --process-due require explicit');
+    expect(parseSyncDatasetV2CliArgs(['--deal-key=deal-v2-05', '--issue-signing'], {})).toEqual({
+      execute: false,
+      syncMappings: false,
+      syncCustomers: false,
+      dealKey: 'deal-v2-05',
+      issueSigning: true,
+      processDueForDeal: false,
+      taxMode: 'DEMO_SIMULATED_VAT',
+    });
+
+    expect(() => assertNotPreservedProductionDealId(PRESERVED_LIVE_DEMO_RECORDS.crmDealId)).toThrow(
+      'Safety block'
+    );
+    expect(() =>
+      assertNotPreservedProductionDealId(PRESERVED_DUAL_INVOICE_DEMO_RECORDS.crmDealId)
+    ).toThrow('Safety block');
+
+    const booksItems = new Map<string, { item_id: string; name: string; sku?: string; rate: number }>([
+      [
+        '12406000000006149',
+        {
+          item_id: '12406000000006149',
+          name: 'ERP Implementation Services',
+          sku: 'COMPLY-DEMO-ERP-001',
+          rate: 120000,
+        },
+      ],
+    ]);
+    let itemSeq = 1;
+    let createItemCount = 0;
+
+    const booksFetch = vi.fn<typeof fetch>(async (url, init) => {
+      const target = String(url);
+      const method = init?.method ?? 'GET';
+      if (method === 'GET' && target.includes('/books/v3/items?')) {
+        return new Response(
+          JSON.stringify({
+            code: 0,
+            message: 'success',
+            items: Array.from(booksItems.values()).map((it) => ({
+              ...it,
+              status: 'active',
+              product_type: 'service',
+              item_type: 'sales',
+            })),
+          }),
+          { status: 200 }
+        );
+      }
+      if (method === 'POST' && target.includes('/books/v3/items?')) {
+        createItemCount += 1;
+        const body = JSON.parse(String(init?.body)) as { name: string; sku: string; rate: number };
+        const id = `books_v2_item_${itemSeq++}`;
+        booksItems.set(id, { item_id: id, name: body.name, sku: body.sku, rate: body.rate });
+        return new Response(
+          JSON.stringify({
+            code: 0,
+            message: 'success',
+            item: { item_id: id, name: body.name, sku: body.sku, rate: body.rate, status: 'active' },
+          }),
+          { status: 201 }
+        );
+      }
+      throw new Error(`Unexpected Books call: ${method} ${target}`);
+    });
+
+    const mappings = new Map<string, { id: string; crmProductId: string; crmProductName: string | null; zohoItemId: string; zohoItemName: string | null; defaultUnitPrice: Prisma.Decimal | null; currency: string; isActive: boolean; createdAt: Date; updatedAt: Date }>();
+    const mappingRepo: ProductMappingRepository = {
+      async findByCrmProductId(crmProductId) {
+        return mappings.get(crmProductId) ?? null;
+      },
+      async upsertMapping(data) {
+        const existing = mappings.get(data.crmProductId);
+        const row = {
+          id: existing?.id ?? `pm_${mappings.size + 1}`,
+          crmProductId: data.crmProductId,
+          crmProductName: data.crmProductName,
+          zohoItemId: data.zohoItemId,
+          zohoItemName: data.zohoItemName,
+          defaultUnitPrice: data.defaultUnitPrice,
+          currency: data.currency,
+          isActive: true,
+          createdAt: existing?.createdAt ?? new Date(),
+          updatedAt: new Date(),
+        };
+        mappings.set(data.crmProductId, row);
+        return row;
+      },
+    };
+
+    const scheduleCalls: Array<{ crmDealId: string; deferPastDueAutoDispatch?: boolean }> = [];
+    const salesOrderCalls: string[] = [];
+
+    const workflow = createDemoDatasetV2Workflow({
+      books: createBooksClient({
+        tokenProvider: makeTokenProvider(),
+        fetchImpl: booksFetch,
+        apiLogWriter: { async write() {} },
+      }),
+      crm: {
+        async searchModuleRecords(_mod, criteria) {
+          if (criteria.includes('[S05]')) {
+            return {
+              provider: OAuthProvider.CRM,
+              endpoint: '/Deals/search',
+              httpStatus: 200,
+              durationMs: 1,
+              retryCount: 0,
+              tokenRefreshed: false,
+              organizationId: null,
+              recordCount: 1,
+              data: { records: [{ id: 'crm_deal_s05', Deal_Name: 'Falcon Crest Billing Modernization [S05]' }], moreRecords: false },
+            };
+          }
+          if (criteria.includes('[S13]')) {
+            return {
+              provider: OAuthProvider.CRM,
+              endpoint: '/Deals/search',
+              httpStatus: 200,
+              durationMs: 1,
+              retryCount: 0,
+              tokenRefreshed: false,
+              organizationId: null,
+              recordCount: 1,
+              data: { records: [{ id: 'crm_deal_s13', Deal_Name: 'Emerald Energy Duplicate Name Check [S13]' }], moreRecords: false },
+            };
+          }
+          return {
+            provider: OAuthProvider.CRM,
+            endpoint: '/Deals/search',
+            httpStatus: 200,
+            durationMs: 1,
+            retryCount: 0,
+            tokenRefreshed: false,
+            organizationId: null,
+            recordCount: 1,
+            data: { records: [{ id: 'crm_deal_s14', Deal_Name: 'Gulf Meridian Legacy Migration [S14]' }], moreRecords: false },
+          };
+        },
+        async getRecordById(_mod, id) {
+          return {
+            provider: OAuthProvider.CRM,
+            endpoint: `/Deals/${id}`,
+            httpStatus: 200,
+            durationMs: 1,
+            retryCount: 0,
+            tokenRefreshed: false,
+            organizationId: null,
+            recordCount: 1,
+            data: {
+              id,
+              Deal_Name: 'Mock Deal',
+              Account_Name: { id: `acc_${id}` },
+              Contact_Name: { id: `con_${id}` },
+            },
+          };
+        },
+      },
+      mappingRepo,
+      customerSync: {
+        async syncCustomer(input) {
+          return {
+            outcome: input.crmAccountId.includes('s13') ? 'AMBIGUOUS' : 'CREATED',
+          } as never;
+        },
+      },
+      salesOrderSync: {
+        async syncSalesOrder(input) {
+          salesOrderCalls.push(input.crmDealId);
+          return {
+            outcome: input.crmDealId.includes('s14') ? 'BLOCKED_PRODUCT_MAPPING' : 'CREATED',
+            blockerReason: input.crmDealId.includes('s14')
+              ? 'COMPLY-UNMAPPED-V2-014 has no mapping'
+              : undefined,
+          } as never;
+        },
+      },
+      milestoneInvoice: {
+        async scheduleMilestonesOnly(input) {
+          scheduleCalls.push({
+            crmDealId: input.crmDealId,
+            deferPastDueAutoDispatch: input.deferPastDueAutoDispatch,
+          });
+          return { outcome: 'SCHEDULED' } as never;
+        },
+        async issueMilestoneInvoice() {
+          return { outcome: 'CREATED' } as never;
+        },
+        async processDueScheduledInvoices() {
+          return { evaluatedAt: '', dueCount: 0, results: [] };
+        },
+      },
+    });
+
+    // Dry-run mapping creates 0 items/mappings
+    const dryMaps = await workflow.syncProductMappings({ execute: false });
+    expect(createItemCount).toBe(0);
+    expect(mappings.size).toBe(0);
+    expect(dryMaps.operations.find((o) => o.productCode === 'COMPLY-UNMAPPED-V2-014')?.action).toBe(
+      'INTENTIONALLY_UNMAPPED'
+    );
+
+    // Execute creates only the 16 non-preserved mapped V2 SKU items + persists 17 total ProductMappings (skipping S14)
+    const execMaps1 = await workflow.syncProductMappings({ execute: true });
+    expect(createItemCount).toBe(16);
+    expect(mappings.size).toBe(17);
+    expect(mappings.has('COMPLY-UNMAPPED-V2-014')).toBe(false);
+    expect(execMaps1.operations.find((o) => o.productCode === 'COMPLY-UNMAPPED-V2-014')?.action).toBe(
+      'INTENTIONALLY_UNMAPPED'
+    );
+
+    // Idempotent retry creates 0 additional Books Items
+    const execMaps2 = await workflow.syncProductMappings({ execute: true });
+    expect(createItemCount).toBe(16);
+    expect(
+      execMaps2.operations.filter((o) => o.action === 'REUSE_EXISTING').length
+    ).toBe(17);
+
+    // S13 blocks without calling salesOrderSync
+    const s13 = await workflow.runPerDeal({ dealKey: 'deal-v2-13', execute: true });
+    expect(s13.salesOrderOutcome).toBe('SKIPPED_BY_SCENARIO_DESIGN');
+    expect(s13.customerSyncOutcome).toBe('AMBIGUOUS');
+
+    // S14 preserves BLOCKED_PRODUCT_MAPPING without scheduling milestones
+    const s14 = await workflow.runPerDeal({ dealKey: 'deal-v2-14', execute: true });
+    expect(s14.salesOrderOutcome).toBe('BLOCKED_PRODUCT_MAPPING');
+
+    // S05 schedules with deferPastDueAutoDispatch: true so past-due milestones are protected from worker auto-issue
+    const s05 = await workflow.runPerDeal({ dealKey: 'deal-v2-05', execute: true });
+    expect(s05.scheduleOutcome).toBe('SCHEDULED');
+    expect(scheduleCalls).toEqual([
+      { crmDealId: 'crm_deal_s05', deferPastDueAutoDispatch: true },
+    ]);
   });
 });

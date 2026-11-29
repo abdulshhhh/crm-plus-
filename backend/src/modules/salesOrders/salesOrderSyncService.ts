@@ -1292,6 +1292,36 @@ export function createSalesOrderSyncService(
     const unitPriceDecimal = roundCurrency(toDecimal(String(unitPriceRaw)));
     const quantityDecimal = new Prisma.Decimal('1');
 
+    if (booksItem.rate !== null && booksItem.rate !== undefined) {
+      const booksItemRateDecimal = roundCurrency(toDecimal(String(booksItem.rate)));
+      if (!booksItemRateDecimal.equals(totals.subtotalAmount)) {
+        return {
+          ok: false,
+          result: {
+            outcome: 'BLOCKED_PRODUCT_MAPPING',
+            creationOutcome: 'NOT_ATTEMPTED',
+            taxMode: params.taxMode,
+            idempotencyKey: params.idempotencyKey,
+            dryRun: params.dryRun,
+            correlationId: params.correlationId,
+            crmDealId: params.input.crmDealId,
+            crmAccountId,
+            dealId: null,
+            salesOrderId: null,
+            zohoSalesOrderId: null,
+            zohoSalesOrderNumber: null,
+            zohoContactId: customer.zohoContactId,
+            booksItemId: booksItem.itemId,
+            financials,
+            milestones: milestonesPreview,
+            milestoneAllocationDisclaimer: schedule.allocationDisclaimer,
+            taxVerification: null,
+            blockerReason: `Mapped Zoho Books Item ${booksItem.itemId} rate (${booksItemRateDecimal.toFixed(2)}) does not match CRM Deal subtotal (${totals.subtotalAmount.toFixed(2)}).`,
+          },
+        };
+      }
+    }
+
     if (!roundCurrency(unitPriceDecimal.mul(quantityDecimal)).equals(totals.subtotalAmount)) {
       return {
         ok: false,

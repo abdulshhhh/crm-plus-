@@ -76,11 +76,13 @@ export interface IssueMilestoneInvoiceInput {
   dryRun?: boolean;
   correlationId?: string;
   allowEarlyExecution?: boolean;
+  deferPastDueAutoDispatch?: boolean;
 }
 
 export interface ScheduleMilestonesInput {
   crmDealId: string;
   correlationId?: string;
+  deferPastDueAutoDispatch?: boolean;
 }
 
 export interface ScheduleMilestonesResult {
@@ -169,6 +171,7 @@ export interface MilestoneInvoiceOutboxPayload extends Record<string, unknown> {
   lastCorrelationId: string;
   scheduledFor: string | null;
   expectedAmount: string;
+  manualExecutionOnly?: boolean;
   zohoInvoiceId?: string | null;
   zohoInvoiceNumber?: string | null;
   postAttemptStartedAt?: string | null;
@@ -685,6 +688,7 @@ export function createMilestoneInvoiceService(
     organizationId: string;
     correlationId: string;
     dryRun: boolean;
+    deferPastDueAutoDispatch?: boolean;
   }): Promise<{
     milestonesByType: Map<MilestoneKind, Milestone | null>;
     summaries: ScheduledMilestoneSummary[];
@@ -771,6 +775,10 @@ export function createMilestoneInvoiceService(
 
         // Schedule GO_LIVE and FINAL invoices persistently in PostgreSQL OutboxEvent (no setTimeout)
         if ((mType === 'GO_LIVE' || mType === 'FINAL') && calc.dueDate) {
+          const isPastDueAtSchedule = calc.dueDate.getTime() <= now().getTime();
+          const manualExecutionOnly = Boolean(
+            params.deferPastDueAutoDispatch && isPastDueAtSchedule
+          );
           await repository.ensureScheduledOutboxJob({
             aggregateId: persisted.id,
             eventType: SCHEDULED_INVOICE_EVENT_TYPE,
@@ -793,6 +801,7 @@ export function createMilestoneInvoiceService(
               lastCorrelationId: params.correlationId,
               scheduledFor: calc.dueDate.toISOString(),
               expectedAmount: calc.amount.toFixed(2),
+              ...(manualExecutionOnly ? { manualExecutionOnly: true } : {}),
             },
           });
         }
@@ -1080,6 +1089,7 @@ export function createMilestoneInvoiceService(
       organizationId,
       correlationId,
       dryRun: false,
+      deferPastDueAutoDispatch: input.deferPastDueAutoDispatch,
     });
 
     return {
@@ -1200,6 +1210,7 @@ export function createMilestoneInvoiceService(
       organizationId,
       correlationId,
       dryRun,
+      deferPastDueAutoDispatch: input.deferPastDueAutoDispatch,
     });
 
     const targetSummary = summaries.find((s) => s.milestoneType === input.milestoneType)!;
@@ -2134,14 +2145,19 @@ export function createMilestoneInvoiceService(
   }> {
     const currentNow = now();
     const limit = options.limit ?? 20;
-    const fetchLimit = options.crmDealId ? Math.max(limit * 10, 200) : limit;
+    const fetchLimit = Math.max(limit * 10, 200);
     const dueJobs = await repository.findDueScheduledOutboxJobs(currentNow, fetchLimit);
     const matchingPayloads: MilestoneInvoiceOutboxPayload[] = [];
 
     for (const job of dueJobs) {
       const payload = parseMilestoneInvoiceOutboxPayload(job.payload);
       if (!payload) continue;
-      if (options.crmDealId && payload.crmDealId !== options.crmDealId) continue;
+      if (options.crmDealId) {
+        if (payload.crmDealId !== options.crmDealId) continue;
+      } else if (payload.manualExecutionOnly === true) {
+        // Past-due setup jobs tagged manualExecutionOnly are never auto-issued by unscoped worker sweeps.
+        continue;
+      }
       matchingPayloads.push(payload);
       if (matchingPayloads.length >= limit) break;
     }

@@ -84,6 +84,15 @@ export interface BooksItemDetailRecord extends BooksItemDiscoveryRecord {
   description: string | null;
 }
 
+export interface CreateBooksItemPayload {
+  name: string;
+  sku: string;
+  rate: number;
+  product_type?: 'service' | 'goods';
+  item_type?: 'sales' | 'sales_and_purchases';
+  description?: string;
+}
+
 export interface BooksTaxRecord {
   taxId: string;
   taxName: string;
@@ -883,6 +892,91 @@ export function createBooksClient(deps: {
               providerMessage: payload.message ?? 'success',
               itemId: record.itemId,
               itemStatus: record.status,
+            },
+          };
+        },
+      });
+    },
+
+    /**
+     * Creates a Zoho Books Item (service SKU) when an explicit catalog fixture is required.
+     */
+    async createItem(
+      itemPayload: CreateBooksItemPayload,
+      options: { correlationId?: string; idempotencyKey?: string } = {}
+    ): Promise<ZohoGetResponse<BooksItemDetailRecord>> {
+      const organizationId = await resolveOrganizationId(options.correlationId);
+
+      return http.post<BooksItemDetailRecord>({
+        provider: OAuthProvider.ZOHO_BOOKS,
+        path: '/items',
+        query: { organization_id: organizationId },
+        body: {
+          name: itemPayload.name,
+          sku: itemPayload.sku,
+          rate: itemPayload.rate,
+          product_type: itemPayload.product_type ?? 'service',
+          item_type: itemPayload.item_type ?? 'sales',
+          ...(itemPayload.description ? { description: itemPayload.description } : {}),
+        },
+        correlationId: options.correlationId,
+        idempotencyKey: options.idempotencyKey,
+        requestLogSummary: {
+          resource: 'items',
+          sku: itemPayload.sku,
+          name: itemPayload.name,
+          rate: itemPayload.rate,
+          productType: itemPayload.product_type ?? 'service',
+        },
+        validateAndSummarize: (httpStatus, rawPayload) => {
+          const endpoint = `/books/v3/items?organization_id=${organizationId}`;
+          if (!rawPayload || typeof rawPayload !== 'object' || Array.isArray(rawPayload)) {
+            throw new ZohoApiRequestError(
+              'Invalid Zoho Books create item response structure',
+              502,
+              'ZOHO_BOOKS_INVALID_SCHEMA',
+              { httpStatus, endpoint, durationMs: 0, retryCount: 0 }
+            );
+          }
+          const payload = rawPayload as BooksListPayload;
+          if (payload.code !== 0 || !payload.item) {
+            throw new ZohoApiRequestError(
+              `Zoho Books create item failed: ${payload.message ?? String(payload.code ?? 'missing item')}`,
+              502,
+              'ZOHO_BOOKS_PROVIDER_ERROR',
+              { httpStatus, endpoint, durationMs: 0, retryCount: 0 }
+            );
+          }
+
+          const entry = payload.item;
+          const record: BooksItemDetailRecord = {
+            itemId: String(entry.item_id ?? ''),
+            name: String(entry.name ?? itemPayload.name),
+            sku: entry.sku ? String(entry.sku) : itemPayload.sku,
+            itemType: entry.item_type ? String(entry.item_type) : null,
+            productType: entry.product_type ? String(entry.product_type) : null,
+            rate:
+              typeof entry.rate === 'number' || typeof entry.rate === 'string'
+                ? entry.rate
+                : itemPayload.rate,
+            taxId: entry.tax_id ? String(entry.tax_id) : null,
+            taxName: entry.tax_name ? String(entry.tax_name) : null,
+            taxPercentage:
+              typeof entry.tax_percentage === 'number' ? entry.tax_percentage : null,
+            status: entry.status ? String(entry.status) : 'active',
+            accountName: entry.account_name ? String(entry.account_name) : null,
+            description: entry.description ? String(entry.description) : null,
+          };
+
+          return {
+            data: record,
+            recordCount: 1,
+            logSummary: {
+              providerCode: payload.code,
+              providerMessage: payload.message ?? 'success',
+              itemId: record.itemId,
+              sku: record.sku,
+              rate: record.rate,
             },
           };
         },

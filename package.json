@@ -32,6 +32,7 @@
     "seed:demo-dataset": "npm --workspace=backend run seed:demo-dataset --",
     "verify:demo-crm": "npm --workspace=backend run verify:demo-crm",
     "sync:demo-customer": "npm --workspace=backend run sync:demo-customer --",
+    "sync:demo-dataset": "npm --workspace=backend run sync:demo-dataset --",
     "sync:demo-sales-order": "npm --workspace=backend run sync:demo-sales-order --",
     "invoice:schedule": "npm --workspace=backend run invoice:schedule --",
     "invoice:signing": "npm --workspace=backend run invoice:signing --",

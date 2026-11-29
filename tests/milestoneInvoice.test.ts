@@ -29,7 +29,10 @@ import {
   type DealWithRelations,
   type MilestoneInvoiceRepository,
 } from '../backend/src/modules/invoices/milestoneInvoiceService';
-import { parseScheduledInvoicesCliArgs } from '../backend/src/scripts/processScheduledInvoices';
+import {
+  parseScheduledInvoicesCliArgs,
+  runScheduledInvoicesCli,
+} from '../backend/src/scripts/processScheduledInvoices';
 import {
   parseScheduleMilestonesCliArgs,
   runScheduleDemoMilestones,
@@ -1513,5 +1516,54 @@ describe('Milestone Invoice Workflow (Task 013)', () => {
     expect(finalDry.plannedPayloadPreview?.exactBooksInvoicePayload.date).toBe('2026-12-20');
     expect(finalDry.plannedPayloadPreview?.exactBooksInvoicePayload.due_date).toBe('2027-03-15');
     expect(baseRepo.outboxByKey.get(futureFinalKey)?.status).toBe(OutboxEventStatus.PENDING);
+  });
+
+  it('9. deferPastDueAutoDispatch protects past-due V2 milestones from unscoped worker sweeps while allowing explicit --deal-id execution', async () => {
+    const baseRepo = createInMemoryMilestoneInvoiceRepo();
+    const goLiveKey = buildInvoiceIdempotencyKey('170000552713', '8626000000268001', 'GO_LIVE');
+
+    // Base fixture goLiveDate is 2026-12-15; evaluate as of 2026-12-20 so GO_LIVE is past-due at schedule time
+    const service = createMilestoneInvoiceService({
+      books: createBooksClient({
+        tokenProvider: makeTokenProvider(),
+        fetchImpl: vi.fn<typeof fetch>(async () => {
+          throw new Error('Must not call Books during deferred setup or skipped unscoped sweep');
+        }),
+        apiLogWriter: { async write() {} },
+      }),
+      repository: baseRepo,
+      now: () => new Date('2026-12-20T00:00:00.000Z'),
+    });
+
+    await service.scheduleMilestonesOnly({
+      crmDealId: '8626000000268001',
+      deferPastDueAutoDispatch: true,
+    });
+
+    const outbox = baseRepo.outboxByKey.get(goLiveKey)!;
+    expect(outbox.status).toBe(OutboxEventStatus.PENDING);
+    expect((outbox.payload as Record<string, unknown>).manualExecutionOnly).toBe(true);
+
+    // Unscoped worker/cron sweep must skip manualExecutionOnly past-due jobs completely
+    const unscopedSweep = await service.processDueScheduledInvoices({ dryRun: true });
+    expect(unscopedSweep.dueCount).toBe(0);
+    expect(unscopedSweep.results).toEqual([]);
+
+    // Explicit --deal-id execution DOES find it
+    const scopedDry = await service.processDueScheduledInvoices({
+      crmDealId: '8626000000268001',
+      dryRun: true,
+    }).catch((err: Error) => err);
+    // Dry run calls Books getSalesOrderById (which our mock rejects cleanly after proving filter matched)
+    expect(scopedDry).toBeInstanceOf(Error);
+
+    // CLI live execution block without --deal-id
+    await expect(
+      runScheduledInvoicesCli({
+        dryRun: false,
+        service: { processDueScheduledInvoices: service.processDueScheduledInvoices },
+        disconnect: async () => {},
+      })
+    ).rejects.toThrow('Safety block: live scheduled invoice execution requires --deal-id=');
   });
 });

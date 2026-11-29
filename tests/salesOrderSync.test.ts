@@ -1082,4 +1082,72 @@ describe('Zoho Books Sales Order Synchronization', () => {
     expect(mixBlocked.outcome).toBe('BLOCKED_TAX_MODE_MISMATCH');
     expect(postCount).toBe(1);
   });
+
+  it('7. blocks Sales Order creation cleanly when mapped Books Item rate does not match CRM Deal amount', async () => {
+    const repo = createInMemorySalesOrderRepo();
+    let postCount = 0;
+
+    const fetchMock = makeStandardFetchMock({
+      isTaxEnabled: false,
+      taxes: [],
+      crmProducts: [
+        {
+          id: '8626000000264006',
+          Product_Name: 'ERP Implementation Services',
+          Product_Code: 'COMPLY-DEMO-ERP-001',
+          Unit_Price: 120000,
+          Product_Active: true,
+        },
+      ],
+      booksSalesOrderHandler: (url) => {
+        if (url.includes('/books/v3/salesorders')) postCount += 1;
+        throw new Error('Should not reach salesorders POST on item rate mismatch');
+      },
+    });
+
+    const wrappedFetch: typeof fetch = async (input, init) => {
+      const target = String(input);
+      if (target.includes('/books/v3/items/12406000000006149')) {
+        return new Response(
+          JSON.stringify({
+            code: 0,
+            message: 'success',
+            item: {
+              item_id: '12406000000006149',
+              name: 'ERP Implementation Services',
+              rate: 80000,
+              status: 'active',
+            },
+          }),
+          { status: 200 }
+        );
+      }
+      return fetchMock(input, init);
+    };
+
+    const service = createSalesOrderSyncService({
+      crm: createCrmClient({
+        tokenProvider: makeTokenProvider(),
+        fetchImpl: wrappedFetch,
+        apiLogWriter: noopLogWriter,
+      }),
+      books: createBooksClient({
+        tokenProvider: makeTokenProvider(),
+        fetchImpl: wrappedFetch,
+        apiLogWriter: noopLogWriter,
+      }),
+      repository: repo,
+      defaultTaxMode: 'DEMO_SIMULATED_VAT',
+    });
+
+    const res = await service.syncSalesOrder({
+      crmDealId: '8626000000268001',
+      dryRun: false,
+    });
+
+    expect(res.outcome).toBe('BLOCKED_PRODUCT_MAPPING');
+    expect(res.blockerReason).toContain('80000.00');
+    expect(res.blockerReason).toContain('120000.00');
+    expect(postCount).toBe(0);
+  });
 });
